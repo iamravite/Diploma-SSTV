@@ -1,0 +1,431 @@
+================================================================================
+MANUAL DE IMPLEMENTACIÓN PASO A PASO (SIN OMITIR NADA)
+Sistema Automatizado de Recepción y Emisión de Diplomas SSTV (Diploma SSTV)
+================================================================================
+
+CONTENIDO DEL PAQUETE:
+  1. Code.gs                          -> Código del servidor (Google Apps Script)
+  2. index.html                       -> Formulario web del participante
+  3. snippet-iframe.html              -> Código listo para insertar en tu web
+  4. INSTRUCCIONES_IMPLEMENTACION.txt -> Este manual paso a paso
+
+REQUISITOS PREVIOS ANTES DE EMPEZAR:
+  - Una cuenta de Google (Gmail o Google Workspace).
+  - IMPORTANTE (EVITA ERRORES DE SESIÓN): Abre tu navegador con UNA SOLA sesión
+    de Google iniciada (la cuenta que será dueña del sistema). Si tienes dos o
+    más cuentas de Gmail abiertas a la vez en la misma ventana, Google Apps
+    Script puede mostrar errores de permisos. Si usas varias cuentas, abre un
+    perfil nuevo de Chrome/Edge o una ventana de incógnito solo con esa cuenta.
+  - No necesitas contratar servidor, hosting, dominio ni base de datos externa.
+
+
+--------------------------------------------------------------------------------
+0. ¿QUÉ ES GOOGLE APPS SCRIPT (GAS) Y CÓMO FUNCIONA ESTE SISTEMA?
+--------------------------------------------------------------------------------
+Si nunca has usado Google Apps Script (GAS), piensa en él como el "motor invisible"
+gratuito de Google que conecta tus herramientas entre sí (Drive, Sheets, Slides
+y Gmail) usando tu propia cuenta de Google. No tienes que instalar programas ni
+pagar servidor: todo funciona en la nube de Google las 24 horas.
+
+CÓMO SE CONECTAN LAS 5 PIEZAS DEL SISTEMA:
+  1. Formulario Web (index.html + Code.gs):
+     Es la página web pública donde el participante llena sus datos y sube su imagen.
+     Google la aloja gratis en una dirección web pública terminada en /exec.
+  2. Google Drive (3 carpetas):
+     Almacena automáticamente las imágenes enviadas, los diplomas generados en PDF
+     y los respaldos anuales.
+  3. Google Sheets (Tu hoja de control y base de datos):
+     Desde aquí abres o cierras el formulario, agregas eventos y decides qué
+     solicitudes aprobar (OK) o rechazar (NO).
+  4. Google Slides (1 diapositiva):
+     Es tu molde visual del diploma con marcadores ({{NOMBRE}}, etc.) que el
+     sistema rellena automáticamente y convierte a PDF.
+  5. Gmail (Envío automático):
+     Envía los correos con el PDF adjunto al participante aprobado, avisa rechazos
+     y te manda a ti el reporte mensual de limpieza.
+
+FLUJO COMPLETO DE PRINCIPIO A FIN:
+  [Fase A - Participante]
+    Abre tu enlace /exec (o tu web con el <iframe>) -> Elige el evento, escribe
+    sus datos y sube su imagen SSTV (< 1 MB) -> Su navegador optimiza la imagen
+    a formato WebP -> El script verifica que no esté duplicado, guarda la imagen
+    en Drive y añade una nueva fila al final de tu Google Sheet.
+
+  [Fase B - Administrador (Tú)]
+    Abres tu Google Sheet -> Haces clic en el enlace de la imagen (columna J)
+    para revisarla ->
+      * Si es válida: escribes OK en la columna K.
+      * Si no cumple: escribes NO en la columna K y el motivo en la columna L.
+
+  [Fase C - Automatización en segundo plano (Triggers / Disparadores)]
+    Un "Trigger" (disparador) es un reloj automático dentro de Google Apps Script
+    que ejecuta tareas aunque tengas tu computadora apagada:
+      * Cada 10 minutos (checkPendingApprovals):
+        Busca filas con OK -> Crea copia temporal del Slides -> Reemplaza los
+        marcadores -> Exporta PDF -> Guarda el PDF en Drive -> Lo registra en
+        la pestaña "Diplomas" -> Envía el correo con el PDF adjunto.
+      * Cada 6 horas (notifyRejectedRegistrations):
+        Busca filas con NO + motivo -> Envía correo explicando la razón del
+        rechazo -> Pinta la fila en rojo suave para no volver a notificarla.
+      * Día 1 de cada mes a las 00:00 (executeMonthlyCleanup):
+        Elimina imágenes y registros antiguos según el tiempo configurado y te
+        envía un resumen por correo. Cada 1 de enero crea un PDF de respaldo
+        anual antes de limpiar y reinicia el contador de diplomas al 001.
+
+GLOSARIO RÁPIDO DE GOOGLE APPS SCRIPT (LO QUE VERÁS EN PANTALLA):
+  - "Editor de código": La pantalla donde pegas Code.gs e index.html.
+  - "Ejecutar": Botón superior para correr una función manualmente (solo lo usarás
+    al configurar o probar).
+  - "Autorizar permisos / Aplicación no verificada": Pantalla normal la primera vez.
+    Significa que el código es privado tuyo y Google te pide confirmar permiso.
+  - "Activadores" (icono de reloj en el menú izquierdo): Muestra los 3 relojes
+    automáticos creados por setup().
+  - "Ejecuciones" (icono de lista en el menú izquierdo): Historial donde puedes
+    ver si cada proceso terminó bien o si hubo algún error.
+  - "Implementar > Aplicación web (/exec vs /dev)":
+    * /dev  = Solo sirve para pruebas tuyas con tu sesión iniciada.
+    * /exec = Es la URL pública definitiva para participantes e iframes.
+
+
+--------------------------------------------------------------------------------
+PASO 1: CREAR LAS 3 CARPETAS EN GOOGLE DRIVE Y OBTENER SUS IDs
+--------------------------------------------------------------------------------
+1. Entra a https://drive.google.com con tu cuenta de Google.
+2. Haz clic en "+ Nuevo" > "Carpeta nueva" y créala con un nombre general, por
+   ejemplo: "Sistema Diplomas SSTV". Haz doble clic para entrar en ella.
+3. Dentro de esa carpeta principal, crea exactamente 3 subcarpetas nuevas:
+   - Carpeta A: "01 - Imagenes Recibidas"   (guardará las imágenes subidas)
+   - Carpeta B: "02 - Diplomas PDF"         (guardará los diplomas generados)
+   - Carpeta C: "03 - Respaldos Anuales"    (guardará el PDF de respaldo anual)
+
+4. CONFIGURAR PERMISO DE DESCARGA (MUY IMPORTANTE):
+   - Las carpetas A y C déjalas como "Restringido" (solo para ti).
+   - Sobre la Carpeta B ("02 - Diplomas PDF"), haz clic derecho > "Compartir" >
+     "Compartir".
+   - En la sección "Acceso general", haz clic donde dice "Restringido" y cámbialo
+     a: "Cualquier persona con el enlace".
+   - A la derecha, asegúrate de que el rol diga: "Lector" (NO "Editor").
+   - Pulsa "Hecho".
+   - Motivo: Así el botón "DESCARGAR DIPLOMA" que llega por correo funcionará
+     para cualquier participante sin pedirle acceso.
+
+5. OBTENER LOS 3 IDs DE CARPETA:
+   - Abre la Carpeta A con doble clic y mira la barra de direcciones arriba:
+     Ejemplo: https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz
+   - El ID es únicamente el código largo que aparece después de /folders/
+     (si al final ves ?usp=... o algo similar, NO lo copies; copia solo hasta antes del "?").
+   - Repite lo mismo abriendo la Carpeta B y la Carpeta C.
+   - Guarda los 3 IDs en un bloc de notas temporal indicando cuál es cuál.
+
+
+--------------------------------------------------------------------------------
+PASO 2: CREAR LA PLANTILLA DEL DIPLOMA EN GOOGLE SLIDES Y SUS MARCADORES
+--------------------------------------------------------------------------------
+1. Entra a https://slides.google.com y haz clic en "Presentación en blanco".
+   (IMPORTANTE: Debe ser una presentación nativa de Google Slides, NO subas un
+   archivo .pptx de PowerPoint sin convertirlo primero a Presentación de Google).
+2. En la parte superior izquierda ponle un nombre, por ejemplo: "Plantilla Diploma SSTV".
+3. Si aparecen cuadros predeterminados ("Haga clic para añadir título"), selecciónalos
+   (Ctrl+A o Cmd+A) y presiona Suprimir/Borrar para dejar la diapositiva limpia.
+   Deja únicamente 1 diapositiva en toda la presentación.
+4. Configura el tamaño del diploma:
+   - Menú "Archivo" > "Configuración de página".
+   - Elige "Personalizado" y escribe: 29,7 x 21 centímetros (A4 horizontal) o usa
+     "Panorámica 16:9" si lo prefieres. Pulsa "Aplicar".
+5. Diseña tu diploma:
+   - Añade tu imagen de fondo o marco ("Insertar > Imagen > Subir del ordenador"),
+     escudos, firmas, título fijo y textos decorativos.
+   - Si pones una imagen de fondo, envíala atrás (clic derecho sobre la imagen >
+     "Ordenar > Enviar al fondo").
+6. Añade los 6 MARCADORES VARIABLES:
+   - Haz clic en "Insertar > Cuadro de texto" en el lugar donde deba aparecer cada
+     dato del participante y escribe EXACTAMENTE estas etiquetas (con dobles llaves
+     y en MAYÚSCULAS):
+
+   {{NOMBRE}}      -> Nombre y apellidos del participante  (Ej: CARLOS MENDOZA RUIZ)
+   {{INDICATIVO}}  -> Indicativo o SWL                    (Ej: EA4ABC o SWL)
+   {{GRID}}        -> Grid Locator de 6 caracteres        (Ej: IN80DJ)
+   {{EVENTO}}      -> Nombre del evento seleccionado      (Ej: EVENTO ISS 2026)
+   {{NUMERO}}      -> Consecutivo anual automático        (Ej: 2026-001)
+   {{FECHA}}       -> Fecha de emisión (dd/MM/yyyy)       (Ej: 09/12/2026)
+
+7. REGLAS OBLIGATORIAS PARA LOS MARCADORES (LÉELO CON ATENCIÓN):
+   - NO dejes espacios dentro de las llaves:
+     Correcto: {{NOMBRE}}   |   Incorrecto: {{ NOMBRE }}
+   - Aplica la misma fuente, tamaño y color a todo el marcador completo:
+     Si quieres poner {{NOMBRE}} en negrita o azul, selecciona el cuadro de texto
+     completo o toda la palabra desde la primera "{" hasta la última "}". Si aplicas
+     formato distinto a una sola letra, Google Slides parte la etiqueta internamente
+     y el script no podrá reemplazarla.
+   - Puedes usar todos los marcadores o solo los que necesites en tu diseño.
+   - Puedes colocarlos dentro de cuadros de texto, formas o tablas.
+
+8. COPIAR EL ID DEL GOOGLE SLIDES:
+   - Mira la barra de direcciones del navegador mientras tienes abierto el Slides:
+     https://docs.google.com/presentation/d/ESTE_ES_EL_ID_DE_TU_SLIDES/edit
+   - Copia únicamente el código largo entre /d/ y /edit. Anótalo como templateId.
+
+
+--------------------------------------------------------------------------------
+PASO 3: CREAR EL GOOGLE SHEET (BASE DE DATOS Y PANEL DE CONTROL)
+--------------------------------------------------------------------------------
+1. Entra a https://sheets.google.com y crea una "Hoja de cálculo en blanco".
+2. Arriba a la izquierda ponle nombre, por ejemplo: "Registro Diplomas SSTV".
+3. Copia su ID desde la barra de direcciones del navegador:
+   https://docs.google.com/spreadsheets/d/ESTE_ES_EL_ID_DEL_SHEET/edit
+   (Copia solo el código largo entre /d/ y /edit. Anótalo como registroSheetId).
+
+NOTA AUTOMÁTICA: No hace falta que escribas a mano las 12 columnas ni crees la
+segunda pestaña; en el Paso 4, cuando ejecutes la función "setup" (o
+"initializeDatabaseSheet"), el propio código creará automáticamente todo en la
+hoja en blanco sin borrar nada si ya existieran datos.
+
+Estructura exacta que tendrá tu Google Sheet (referencia visual):
+   - Primera pestaña (solicitudes):
+     * Celda A1: Estado:
+     * Celda B1: ABIERTO    (cámbialo a CERRADO cuando quieras cerrar el formulario)
+     * Celda C1: Eventos:
+     * Celdas D1, E1, F1...: Nombres de los eventos que aparecerán en el formulario
+     * Fila 2 (A2:L2):
+       A: Fecha de envío | B: Evento | C: Nombre | D: Indicativo | E: Correo |
+       F: Grid | G: País | H: Fecha Recepción | I: Hora UTC | J: Imagen SSTV |
+       K: Aprobación | L: Estado / Razón
+     * Fila 3 en adelante: Se llena automáticamente con cada envío.
+
+   - Segunda pestaña llamada exactamente: Diplomas
+     * Fila 1 (A1:H1):
+       A: Fecha Emisión | B: Evento | C: Nombre | D: Indicativo |
+       E: Grid | F: País | G: Número Diploma | H: Enlace PDF
+
+
+--------------------------------------------------------------------------------
+PASO 4: INSTALAR, CONFIGURAR Y AUTORIZAR GOOGLE APPS SCRIPT
+--------------------------------------------------------------------------------
+1. Con tu Google Sheet abierto, ve al menú superior:
+   "Extensiones" > "Apps Script".
+   (Se abrirá una pestaña nueva con el editor de Google Apps Script).
+
+2. Arriba a la izquierda, haz clic en "Proyecto sin título", cámbialo a
+   "Sistema Diplomas SSTV" y pulsa "Cambiar nombre".
+
+3. CONFIGURAR EL ARCHIVO Code.gs:
+   - En el panel izquierdo ("Archivos"), verás un archivo llamado "Código.gs"
+     (o "Code.gs"). Haz clic en él.
+   - Selecciona todo el código de ejemplo que trae (Ctrl+A / Cmd+A) y bórralo.
+   - Abre el archivo "Code.gs" de este paquete con el Bloc de notas / TextEdit,
+     copia TODO su contenido y pégalo dentro del editor.
+   - Ahora ve al principio del código y edita los valores ENTRE COMILLAS SIMPLES ('...'):
+     (¡Ten cuidado de NO borrar las comillas simples ni las comas del final!)
+
+     En CONFIG:
+       templateId:      'PEGA_AQUI_EL_ID_DEL_GOOGLE_SLIDES',
+       diplomaFolderId: 'PEGA_AQUI_EL_ID_CARPETA_B_DIPLOMAS_PDF',
+       formFolderId:    'PEGA_AQUI_EL_ID_CARPETA_A_IMAGENES',
+       registroSheetId: 'PEGA_AQUI_EL_ID_DEL_GOOGLE_SHEET',
+       diplomaSheetName: 'Diplomas',
+       adminEmail:      'tu-correo-real@gmail.com',
+
+     En CLEANUP_CONFIG:
+       backupFolderId:  'PEGA_AQUI_EL_ID_CARPETA_C_RESPALDOS',
+
+     En BRAND:
+       diplomaName:     Nombre de tu diploma (ej: 'Diploma SSTV 2026')
+       clubName:        Nombre de tu club u organización
+       emailSenderName: Nombre visible al enviar correos
+       senderAliasEmail: Déjalo VACÍO '' para evitar errores de permisos.
+                        (Solo rellénalo si tienes un alias configurado en Gmail >
+                        Configuración > Cuentas > Enviar correo como).
+       headerIconUrl y footerLogoUrl: Déjalos vacíos '' o pega URLs públicas HTTPS
+                        de tus imágenes.
+       githubRepoUrl:   Enlace al repositorio de código abierto (diploma-sstv).
+
+   - Pulsa Guardar (icono del disquete arriba, o Ctrl+S / Cmd+S).
+
+4. CREAR EL ARCHIVO index.html:
+   - En el panel izquierdo ("Archivos"), haz clic en el botón "+" junto a Archivos.
+   - Elige "HTML".
+   - Escribe exactamente: index
+     (NO escribas ".html", Apps Script añade ".html" automáticamente -> index.html).
+   - Presiona Enter.
+   - Selecciona todo el texto que trae por defecto (Ctrl+A / Cmd+A) y bórralo.
+   - Abre el archivo "index.html" de este paquete, copia TODO su contenido y pégalo.
+   - Pulsa Guardar (Ctrl+S / Cmd+S).
+
+5. EJECUTAR setup() Y AUTORIZAR LOS PERMISOS DE GOOGLE:
+   - Haz clic nuevamente en "Código.gs" (o "Code.gs") a la izquierda.
+   - En la barra superior del editor, busca el menú desplegable de funciones
+     (por defecto dice "doGet", al lado del botón "Ejecutar").
+   - Haz clic en ese desplegable y selecciona: setup
+   - Haz clic en el botón "Ejecutar".
+   - Aparecerá la ventana "Se requiere autorización":
+     a) Pulsa "Revisar permisos".
+     b) Selecciona tu cuenta de Google.
+     c) Aparecerá una pantalla que dice "Google no ha verificado esta aplicación".
+        Haz clic abajo a la izquierda en "Configuración avanzada".
+     d) Haz clic en el enlace inferior "Ir a Sistema Diplomas SSTV (no seguro)".
+     e) Si aparecen casillas de permisos (Drive, Sheets, Slides, Gmail), márcalas
+        todas y pulsa "Permitir".
+   - En el panel inferior ("Registro de ejecución") verás el mensaje:
+     "Sistema configurado correctamente (estructura y 3 disparadores activos)".
+
+6. VERIFICAR QUE TODOS LOS IDs ESTÁN BIEN (testConfiguration):
+   - En el mismo selector superior donde elegiste "setup", selecciona ahora:
+     testConfiguration
+   - Pulsa "Ejecutar".
+   - Mira el "Registro de ejecución" abajo:
+     * Todas las líneas deben empezar por "OK - ...".
+     * Si alguna línea dice "ERROR - ...", revisa ese ID en CONFIG y vuelve a
+       guardar y ejecutar testConfiguration hasta que todo diga OK.
+
+7. COMPROBAR LOS 3 RELOJES AUTOMÁTICOS (ACTIVADORES):
+   - En la barra lateral izquierda de Apps Script, haz clic en el icono del reloj
+     ("Activadores").
+   - Comprueba que aparezcan 3 activadores activos:
+     1) checkPendingApprovals       (Basado en tiempo - Cada 10 minutos)
+     2) notifyRejectedRegistrations (Basado en tiempo - Cada 6 horas)
+     3) executeMonthlyCleanup       (Basado en tiempo - Día 1 de cada mes)
+
+
+--------------------------------------------------------------------------------
+PASO 5: PUBLICAR LA APLICACIÓN WEB, OBTENER LA URL /exec Y PROBAR TODO
+--------------------------------------------------------------------------------
+1. En Apps Script, arriba a la derecha, haz clic en el botón azul "Implementar"
+   y elige "Nueva implementación".
+2. A la izquierda de "Seleccionar tipo", haz clic en el icono del engranaje y elige:
+   "Aplicación web".
+3. Rellena el formulario de implementación EXACTAMENTE así:
+   - Descripción:          Versión 1.0
+   - Ejecutar como:        Yo (tu-correo@gmail.com)
+   - Quién tiene acceso:   Cualquier usuario
+     (¡MUY IMPORTANTE! No elijas "Solo yo" o nadie podrá abrir el formulario).
+4. Pulsa el botón "Implementar".
+5. Copia la "URL de la aplicación web". Terminará en /exec, por ejemplo:
+   https://script.google.com/macros/s/TU_ID_DE_IMPLEMENTACION/exec
+6. Pulsa "Hecho".
+
+PRUEBA COMPLETA EN 2 MINUTOS (RECOMENDADO ANTES DE DIFUNDIR):
+  1. Abre una ventana de incógnito en tu navegador y pega tu URL /exec.
+  2. Debe cargar el formulario y mostrar "EVENTO SSTV 2026" en el selector de Evento.
+  3. Llena el formulario con un correo tuyo de prueba y sube una imagen menor a 1 MB.
+  4. Resuelve el CAPTCHA matemático y pulsa "Enviar formulario".
+  5. Abre tu Google Sheet: verás la fila 3 recién creada con el enlace a la imagen en
+     la columna J.
+  6. Escribe OK en la celda K3.
+  7. Para probar el envío sin esperar 10 minutos: ve al editor de Apps Script, elige
+     la función "checkPendingApprovals" arriba y pulsa "Ejecutar".
+  8. En unos segundos:
+     - La celda L3 cambiará a "Generado y enviado".
+     - En la pestaña "Diplomas" aparecerá el diploma 2026-001.
+     - Recibirás el correo con el PDF del diploma adjunto y el botón de descarga.
+  9. Si quieres borrar esa prueba antes de abrir al público: borra la fila 3 de
+     la primera pestaña, borra la fila 2 de "Diplomas" y ejecuta la
+     función "reiniciarcontador" en Apps Script para que vuelva a empezar en 001.
+
+REGLA DE ORO SI EDITAS EL CÓDIGO EN EL FUTURO:
+  Guardar (Ctrl+S) NO actualiza la URL /exec que ya publicaste. Siempre que cambies
+  algo en Code.gs o index.html debes ir a:
+    Implementar > Gestionar implementaciones > icono de lápiz (Editar) >
+    en "Versión" elige "Nueva versión" > pulsa "Implementar".
+
+
+--------------------------------------------------------------------------------
+PASO 6: CÓMO INSERTAR LA URL /exec EN UN IFRAME DE UNA WEB PROPIA
+--------------------------------------------------------------------------------
+Este proyecto ya incluye en doGet():
+  .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+Eso permite incrustar tu URL /exec dentro de cualquier sitio web externo usando
+un <iframe>.
+
+A) Código HTML listo para pegar (también lo tienes en "snippet-iframe.html"):
+   (Reemplaza TU_URL_EXEC por la URL real terminada en /exec del Paso 5).
+
+<div class="sstv-embed-wrapper" style="max-width: 760px; margin: 0 auto; width: 100%; font-family: system-ui, -apple-system, sans-serif;">
+  <div style="position: relative; width: 100%; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; background: #ffffff; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);">
+    <iframe
+      src="https://script.google.com/macros/s/TU_ID_DE_IMPLEMENTACION/exec"
+      title="Diploma SSTV - Tu Radio Club / Organización"
+      width="100%"
+      height="920"
+      style="display: block; width: 100%; min-height: 920px; border: 0; background: transparent;"
+      loading="lazy"
+      allow="clipboard-write"
+      referrerpolicy="no-referrer-when-downgrade"
+    ></iframe>
+  </div>
+  <p style="margin: 10px 0 0; text-align: center; font-size: 13px; color: #64748b;">
+    ¿No visualizas el formulario correctamente en tu navegador?
+    <a href="https://script.google.com/macros/s/TU_ID_DE_IMPLEMENTACION/exec" target="_blank" rel="noopener noreferrer" style="color: #1a73e8; font-weight: 600; text-decoration: underline;">
+      Abrir formulario en una pestaña nueva
+    </a>
+  </p>
+</div>
+
+B) Instrucciones según la plataforma de tu web:
+  - HTML estático (cualquier sitio web propio):
+    Pega el código dentro del <body> en la sección donde quieras mostrar el formulario.
+  - WordPress (Editor de bloques / Gutenberg):
+    Añade un bloque llamado "HTML personalizado" y pega el código.
+    (NO uses el bloque "Párrafo" ni "Incrustar", o WordPress eliminará el iframe).
+  - Elementor:
+    Arrastra el widget "HTML" a tu página y pega el código completo.
+  - Wix:
+    Añadir elementos > Código incrustado > HTML embebido > Pega el código y
+    ajusta el alto del contenedor a 920px.
+  - Blogger:
+    En el editor de entrada o página, cambia de "Vista de redacción" a "Vista HTML"
+    y pega el código.
+  - Google Sites:
+    Panel derecho > "Insertar" > pestaña "Insertar código" > pega el bloque HTML.
+
+C) Reglas clave para evitar problemas con el iframe:
+  1. NUNCA uses la URL terminada en /dev en el iframe; usa SIEMPRE /exec.
+  2. Mantén min-height: 920px (o al menos 900px) para que el formulario completo
+     quepa verticalmente sin cortes.
+  3. Algunos navegadores (Safari en iPhone/Mac, Brave o modo incógnito estricto)
+     bloquean las cookies de Google dentro de iframes externos; por eso el bloque
+     incluye debajo el enlace "Abrir formulario en una pestaña nueva" como respaldo.
+
+
+--------------------------------------------------------------------------------
+PASO 7: OPERACIÓN DIARIA DEL ADMINISTRADOR
+--------------------------------------------------------------------------------
+- ABRIR O CERRAR EL FORMULARIO:
+  En la primera pestaña del Google Sheet, cambia la celda B1 entre ABIERTO y CERRADO.
+- AÑADIR O QUITAR EVENTOS:
+  Escribe los nombres de los eventos en la fila 1 a partir de D1 (D1, E1, F1...).
+  Si borras un evento de la fila 1, desaparecerá del desplegable del formulario.
+- APROBAR UNA SOLICITUD:
+  Haz clic en el enlace de la columna J para ver la imagen. Si es correcta,
+  escribe OK en la columna K. En máximo 10 minutos se generará y enviará el PDF.
+- RECHAZAR UNA SOLICITUD:
+  Escribe NO en la columna K y escribe el motivo exacto en la columna L (ejemplo:
+  "La imagen corresponde a otro evento"). En máximo 6 horas se enviará el correo
+  de aviso y la fila se marcará en rojo suave.
+- REINICIAR EL NÚMERO DE DIPLOMAS:
+  El sistema lo reinicia solo cada 1 de enero. Si deseas reiniciarlo manualmente a
+  001 (por ejemplo después de hacer pruebas), abre Apps Script, elige la función
+  "reiniciarcontador" arriba y pulsa "Ejecutar".
+
+
+--------------------------------------------------------------------------------
+PASO 8: SOLUCIÓN DE PROBLEMAS FRECUENTES
+--------------------------------------------------------------------------------
+1. "Aparece 'Formulario cerrado' aunque yo lo quiero abierto":
+   -> Revisa que la celda B1 de la primera pestaña del Sheet diga exactamente ABIERTO.
+2. "Escribí OK en la columna K pero no se envió el diploma":
+   -> Verifica que la columna L de esa fila esté vacía, que el correo en E sea
+      válido y revisa en Apps Script > "Ejecuciones" si hubo algún error con el
+      ID de Slides o Drive. Recuerda que el reloj automático corre cada 10 minutos.
+3. "El PDF se genera, pero sigue diciendo {{NOMBRE}} sin reemplazar":
+   -> Abre tu Google Slides, borra ese marcador y vuelve a escribirlo de una sola
+      vez sin cambiar el estilo a mitad de palabra, sin espacios dentro de {{ }}.
+4. "Al participante le pide permiso de acceso al pulsar DESCARGAR DIPLOMA":
+   -> Repite el Paso 1.4: la Carpeta B ("02 - Diplomas PDF") debe tener acceso
+      "Cualquier persona con el enlace" en rol "Lector".
+5. "Hice cambios en Code.gs o index.html pero la web /exec sigue igual":
+   -> Debes crear una nueva versión en: Implementar > Gestionar implementaciones >
+      Editar (lápiz) > Versión: Nueva versión > Implementar.
+6. "Error de permisos al abrir o ejecutar Apps Script":
+   -> Asegúrate de tener abierta una sola cuenta de Google en ese navegador.
+
+================================================================================
