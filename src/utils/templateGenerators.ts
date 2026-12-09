@@ -1,5 +1,5 @@
 export interface WhiteLabelConfig {
-  // Identidad y Marca (100% configurable para vender o entregar a terceros)
+  // Identidad y Marca (100% configurable para distribución libre y adaptación por terceros)
   diplomaName: string;
   clubName: string;
   clubSubtitle: string;
@@ -42,7 +42,7 @@ export interface WhiteLabelConfig {
   githubRepoUrl: string;
 }
 
-export const GENERIC_SELLABLE_CONFIG: WhiteLabelConfig = {
+export const DEFAULT_OPEN_SOURCE_CONFIG: WhiteLabelConfig = {
   diplomaName: 'Diploma SSTV',
   clubName: 'Tu Radio Club / Organización',
   clubSubtitle: 'Sistema Automatizado de Recepción y Diplomas SSTV',

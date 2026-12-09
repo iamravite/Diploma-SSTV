@@ -46,7 +46,7 @@ export const FilesBundlePanel: React.FC<FilesBundlePanelProps> = ({
     txt: {
       filename: 'INSTRUCCIONES_IMPLEMENTACION.txt',
       label: 'INSTRUCCIONES_IMPLEMENTACION.txt',
-      description: 'Manual paso a paso en texto plano para entregar al comprador junto al código.',
+      description: 'Manual paso a paso en texto plano para implementar libremente junto al código.',
       mime: 'text/plain;charset=utf-8',
       content: generateInstructionsTxt(config),
       isCode: false,

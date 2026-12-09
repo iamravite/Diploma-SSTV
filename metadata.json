@@ -1,6 +1,6 @@
 {
   "name": "SSTV Kit Studio",
-  "description": "Convierte tu proyecto Google Apps Script de diplomas SSTV en una plantilla comercializable lista para vender, con manual paso a paso y código iframe.",
+  "description": "Generador de código abierto y distribución libre para sistemas automatizados de diplomas SSTV con Google Apps Script, manual paso a paso y código iframe.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "diploma-sstv",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Sistema de distribución libre y código abierto para recepción y emisión automatizada de diplomas SSTV con Google Apps Script.",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  GENERIC_SELLABLE_CONFIG,
+  DEFAULT_OPEN_SOURCE_CONFIG,
   WhiteLabelConfig,
   generateWhiteLabelCodeGs,
   generateWhiteLabelIndexHtml,
@@ -17,7 +17,7 @@ import { Download, RotateCcw, FileText } from 'lucide-react';
 type ActiveSection = 'config' | 'files' | 'iframe' | 'audit';
 
 export default function App() {
-  const [config, setConfig] = useState<WhiteLabelConfig>(GENERIC_SELLABLE_CONFIG);
+  const [config, setConfig] = useState<WhiteLabelConfig>(DEFAULT_OPEN_SOURCE_CONFIG);
   const [activeSection, setActiveSection] = useState<ActiveSection>('config');
   const [downloadedNotice, setDownloadedNotice] = useState(false);
 
@@ -26,7 +26,7 @@ export default function App() {
   };
 
   const handleResetGeneric = () => {
-    setConfig(GENERIC_SELLABLE_CONFIG);
+    setConfig(DEFAULT_OPEN_SOURCE_CONFIG);
   };
 
   const handleDownloadZip = () => {
@@ -36,11 +36,11 @@ export default function App() {
       { name: 'INSTRUCCIONES_IMPLEMENTACION.txt', content: generateInstructionsTxt(config) },
       { name: 'snippet-iframe.html', content: generateIframeSnippet(config) },
     ]);
-    const slug = (config.diplomaName || 'kit-sstv')
+    const slug = (config.diplomaName || 'diploma-sstv')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
-    triggerFileDownload(zipBlob, `${slug || 'kit-sstv'}-venta.zip`, 'application/zip');
+    triggerFileDownload(zipBlob, `${slug || 'diploma-sstv'}-kit.zip`, 'application/zip');
     setDownloadedNotice(true);
     setTimeout(() => setDownloadedNotice(false), 3000);
   };
@@ -132,10 +132,10 @@ export default function App() {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-slate-200">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Empaquetador White-Label de Diplomas SSTV
+              Generador de Diplomas SSTV (Código Abierto)
             </h1>
             <p className="text-sm text-slate-600 mt-1.5 flex flex-wrap items-center gap-2">
-              <span>4 archivos listos para vender</span>
+              <span>4 archivos de distribución libre</span>
               <span aria-hidden="true">·</span>
               <span>Sin credenciales personales</span>
               <span aria-hidden="true">·</span>
@@ -157,7 +157,7 @@ export default function App() {
 
         {activeSection === 'config' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Columna izquierda: Configuración White-Label */}
+            {/* Columna izquierda: Configuración */}
             <div className="lg:col-span-5 border border-slate-200 bg-white rounded-xl p-6 space-y-6">
               <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
                 <div>
@@ -165,7 +165,7 @@ export default function App() {
                     Parámetros del paquete
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Edita para entregar genérico o personalizado a un cliente.
+                    Edita para descargar genérico o personalizado para tu radio club.
                   </p>
                 </div>
                 <button
@@ -302,7 +302,7 @@ export default function App() {
                     type="text"
                     value={config.senderAliasEmail}
                     onChange={(e) => updateConfig({ senderAliasEmail: e.target.value })}
-                    placeholder="Vacío = usa la cuenta de Google del comprador"
+                    placeholder="Vacío = usa la cuenta de Google que ejecuta el script"
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -342,7 +342,7 @@ export default function App() {
                     03. IDs de Google Drive, Sheets y Slides
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Para vender la plantilla genérica, conserva los marcadores descriptivos.
+                    Para distribución genérica de código abierto, conserva los marcadores descriptivos.
                   </p>
                 </div>
 

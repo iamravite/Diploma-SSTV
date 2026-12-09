@@ -1,5 +1,5 @@
 // Generador de archivos ZIP estándar (método STORE, sin compresión externa)
-// Compatible con Windows, macOS, Linux y plataformas de venta digital (Gumroad, Payhip, Hotmart, etc.)
+// Compatible con Windows, macOS, Linux y paquetes de distribución libre en GitHub Releases.
 
 export interface ZipFileEntry {
   name: string;

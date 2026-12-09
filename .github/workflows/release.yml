@@ -1,0 +1,58 @@
+name: Publicar Release con Kit ZIP
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund
+
+      - name: Verificar compilación y tipos
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Generar archivos del kit de distribución
+        run: npx tsx scripts/build-release.ts
+
+      - name: Empaquetar archivo comprimido (.zip)
+        run: |
+          mkdir -p release-assets staging
+          cp kit-distribucion/Code.gs staging/
+          cp kit-distribucion/index.html staging/
+          cp kit-distribucion/INSTRUCCIONES_IMPLEMENTACION.txt staging/
+          cp kit-distribucion/snippet-iframe.html staging/
+          cp README.md staging/
+          cp LICENSE staging/
+          (cd staging && zip -r ../release-assets/diploma-sstv-kit.zip .)
+          rm -rf staging
+
+      - name: Publicar en GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Diploma SSTV v1.0.${{ github.run_number }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            release-assets/diploma-sstv-kit.zip

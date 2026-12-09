@@ -86,7 +86,7 @@ export const IframeGuidePanel: React.FC<IframeGuidePanelProps> = ({
                   </span>
                 ) : (
                   <span className="text-slate-500">
-                    Pega aquí la URL /exec real o deja el marcador genérico para el comprador.
+                    Pega aquí la URL /exec real o deja el marcador genérico para quien lo implemente.
                   </span>
                 )}
               </div>
@@ -265,10 +265,10 @@ export const IframeGuidePanel: React.FC<IframeGuidePanelProps> = ({
                 viewport === 'mobile' ? 'max-w-[375px]' : 'w-full'
               }`}
             >
-              {/* Barra simulada de la web del cliente */}
+              {/* Barra simulada de la web externa */}
               <div className="px-4 py-2.5 bg-slate-800 text-slate-200 text-xs flex items-center justify-between">
                 <span className="font-mono truncate">https://tu-web-radioclub.org/diploma-sstv</span>
-                <span className="text-slate-400 shrink-0">Web del comprador</span>
+                <span className="text-slate-400 shrink-0">Web del club / evento</span>
               </div>
 
               <div className="p-5 bg-slate-50 space-y-4">
