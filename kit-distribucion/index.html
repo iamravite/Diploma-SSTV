@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= pageTitle ?></title>
     <meta name="robots" content="noindex, nofollow">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
@@ -48,6 +51,7 @@
         }
 
         .form-container {
+            position: relative;
             background: var(--card-bg);
             border-radius: 16px;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
@@ -68,7 +72,7 @@
         .header h1 { font-size: 26px; margin-bottom: 8px; font-weight: 700; }
         .header p { opacity: 0.92; font-size: 15px; }
 
-        .form-content { padding: 28px 30px; }
+        .form-content { padding: 28px 30px 44px; }
 
         .instructions {
             background-color: rgba(26, 115, 232, 0.05);
@@ -288,51 +292,37 @@
         .captcha-status { margin-top: 6px; font-size: 13.5px; display: none; }
         .captcha-success { color: var(--success); }
         .captcha-error { color: var(--error); }
+        .hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
 
         .translate-container { margin-top: 20px; text-align: center; }
         .gtranslate_wrapper { display: inline-block; }
 
-        .about-footer {
-            margin-top: 22px;
-            padding-top: 14px;
-            border-top: 1px solid #eef2f6;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            font-size: 12px;
-            color: #64748b;
-            text-align: center;
-        }
-
-        .cl8rav-red { color: #ef4444; font-weight: 700; }
-        .cl8rav-blue { color: #3b82f6; font-weight: 700; }
-        .cl8rav-white { color: #ffffff; font-weight: 700; }
-
-        .github-repo-btn {
+        .github-corner-btn {
+            position: absolute;
+            bottom: 12px;
+            right: 12px;
+            width: 28px;
+            height: 28px;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 5px 12px;
-            border-radius: 6px;
-            border: 1px solid #0d1117;
-            background-color: #0d1117;
-            color: #ffffff;
+            justify-content: center;
+            border-radius: 7px;
+            border: 1px solid #e2e8f0;
+            background-color: #f8fafc;
+            color: #475569;
             text-decoration: none;
-            font-size: 12px;
-            font-weight: 500;
-            letter-spacing: 0.01em;
-            transition: background-color 0.2s, border-color 0.2s, transform 0.15s;
+            opacity: 0.72;
+            transition: opacity 0.2s, background-color 0.2s, border-color 0.2s, color 0.2s;
         }
 
-        .github-repo-btn:hover {
-            background-color: #1e293b;
-            border-color: #1e293b;
-            transform: translateY(-1px);
+        .github-corner-btn:hover {
+            opacity: 1;
+            background-color: #0d1117;
+            border-color: #0d1117;
+            color: #ffffff;
         }
 
-        .closed-container { text-align: center; padding: 40px 24px; }
+        .closed-container { text-align: center; padding: 40px 24px 48px; }
         .closed-icon { font-size: 56px; color: #EA4335; margin-bottom: 18px; }
         .closed-title { font-size: 26px; color: var(--primary); margin-bottom: 12px; }
         .closed-message { font-size: 16px; color: #5f6368; margin-bottom: 20px; line-height: 1.6; }
@@ -679,6 +669,11 @@
                     <div id="imageError" class="error-message">Por favor suba una imagen SSTV válida (menor a 1MB).</div>
                 </div>
 
+                <div class="hp-field" aria-hidden="true">
+                    <label for="website_url">Sitio web</label>
+                    <input type="text" id="website_url" name="website_url" tabindex="-1" autocomplete="off">
+                </div>
+
                 <div class="captcha-container">
                     <div class="captcha-question" id="captchaQuestion">
                         <i class="fas fa-shield-alt"></i>
@@ -704,16 +699,12 @@
                 </div>
             </form>
 
-            <div class="about-footer">
-                <span>Sistema de código abierto creado por</span>
-                <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-repo-btn js-github-repo-link" aria-label="Repositorio en GitHub de CL8RAV">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-                    </svg>
-                    <span><span class="cl8rav-red">CL</span><span class="cl8rav-blue">8</span><span class="cl8rav-white">RAV</span></span>
-                </a>
-            </div>
         </div>
+        <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-corner-btn js-github-repo-link" aria-label="GitHub" title="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+        </a>
     </div>
 
     <div id="closedContainer" class="form-container" style="display: none;">
@@ -727,16 +718,12 @@
             <div class="translate-container">
                 <div class="gtranslate_wrapper"></div>
             </div>
-            <div class="about-footer">
-                <span>Sistema de código abierto creado por</span>
-                <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-repo-btn js-github-repo-link" aria-label="Repositorio en GitHub de CL8RAV">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-                    </svg>
-                    <span><span class="cl8rav-red">CL</span><span class="cl8rav-blue">8</span><span class="cl8rav-white">RAV</span></span>
-                </a>
-            </div>
         </div>
+        <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-corner-btn js-github-repo-link" aria-label="GitHub" title="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+        </a>
     </div>
 
     <div class="modal" id="confirmationModal">
@@ -893,13 +880,17 @@
                 });
 
                 document.getElementById('formContainer').style.display = 'block';
+                if (state.challenge) {
+                    applyCaptchaChallenge(state.challenge);
+                } else {
+                    requestNewCaptcha();
+                }
                 setupRealTimeValidation();
             } else {
                 document.getElementById('closedContainer').style.display = 'block';
             }
         }
 
-        // Carga instantánea desde el estado inyectado por doGet() (0ms de espera RPC adicional)
         if (window.APP_INITIAL_STATE && typeof window.APP_INITIAL_STATE.isOpen === 'boolean') {
             renderInitialState(window.APP_INITIAL_STATE);
         } else {
@@ -1014,7 +1005,7 @@
                             canvas.height = img.height;
                             canvas.getContext('2d').drawImage(img, 0, 0);
                             const webpDataUrl = canvas.toDataURL('image/webp', 0.85);
-                            if (webpDataUrl.startsWith('data:image/webp')) {
+                            if (webpDataUrl.startsWith('data:image/webp') && webpDataUrl.length < originalDataUrl.length) {
                                 const baseName = file.name.replace(/\.[^.]+$/, '');
                                 return resolve({ dataUrl: webpDataUrl, type: 'image/webp', name: baseName + '.webp' });
                             }
@@ -1027,43 +1018,44 @@
             });
         }
 
-        let captchaSolution;
-        function generateCaptcha() {
-            const num1 = Math.floor(Math.random() * 5) + 1;
-            const num2 = Math.floor(Math.random() * 5) + 1;
-            const operator = Math.random() > 0.5 ? '+' : '*';
-            const question = operator === '+' ? (num1 + ' + ' + num2) : (num1 + ' × ' + num2);
-            captchaSolution = operator === '+' ? num1 + num2 : num1 * num2;
-            document.getElementById('captchaText').textContent = '¿Cuánto es ' + question + '?';
+        let captchaToken = '';
+        function applyCaptchaChallenge(challenge) {
+            if (!challenge || !challenge.token || !challenge.question) return;
+            captchaToken = challenge.token;
+            document.getElementById('captchaText').textContent = '¿Cuánto es ' + challenge.question + '?';
             document.getElementById('captchaAnswer').value = '';
             document.getElementById('captchaStatus').style.display = 'none';
+        }
+
+        function requestNewCaptcha() {
+            const btn = document.getElementById('refreshCaptcha');
+            if (btn) btn.disabled = true;
+            google.script.run
+                .withSuccessHandler(function(challenge) {
+                    applyCaptchaChallenge(challenge);
+                    if (btn) btn.disabled = false;
+                })
+                .withFailureHandler(function() {
+                    if (btn) btn.disabled = false;
+                })
+                .refreshFormChallenge();
         }
 
         const refreshBtn = document.getElementById('refreshCaptcha');
         refreshBtn.addEventListener('click', function(e) {
             if (e.cancelable) e.preventDefault();
-            generateCaptcha();
+            requestNewCaptcha();
         });
         refreshBtn.addEventListener('touchend', function(e) {
             if (e.cancelable) e.preventDefault();
-            generateCaptcha();
+            requestNewCaptcha();
             if (document.activeElement) document.activeElement.blur();
         });
 
         document.getElementById('captchaAnswer').addEventListener('input', function() {
             this.value = this.value.replace(/[^0-9]/g, '');
-            const status = document.getElementById('captchaStatus');
-            if (!this.value) { status.style.display = 'none'; return; }
-            if (Number(this.value) === captchaSolution) {
-                status.textContent = '¡Correcto!';
-                status.className = 'captcha-status captcha-success';
-            } else {
-                status.textContent = 'Respuesta incorrecta';
-                status.className = 'captcha-status captcha-error';
-            }
-            status.style.display = 'block';
+            document.getElementById('captchaStatus').style.display = 'none';
         });
-        generateCaptcha();
 
         function setupRealTimeValidation() {
             document.getElementById('email').addEventListener('input', validateEmail);
@@ -1161,9 +1153,9 @@
             if (!validateImage()) ok = false;
 
             const rawCaptcha = document.getElementById('captchaAnswer').value.trim();
-            if (!/^\d+$/.test(rawCaptcha) || Number(rawCaptcha) !== captchaSolution) {
+            if (!/^\d+$/.test(rawCaptcha) || !captchaToken) {
                 const status = document.getElementById('captchaStatus');
-                status.textContent = 'Por favor resuelva correctamente el CAPTCHA.';
+                status.textContent = 'Por favor ingrese el resultado numérico del CAPTCHA.';
                 status.className = 'captcha-status captcha-error';
                 status.style.display = 'block';
                 ok = false;
@@ -1171,7 +1163,6 @@
             return ok;
         }
 
-        // Envío optimizado en UNA sola llamada RPC (duplicados + subida + registro)
         document.getElementById('sstvForm').addEventListener('submit', async function(e) {
             e.preventDefault();
             if (!validateForm()) return;
@@ -1198,7 +1189,10 @@
                     hora: form.hora.value.trim(),
                     imagen: imagePayload.dataUrl,
                     imagenType: imagePayload.type,
-                    imagenName: imagePayload.name
+                    imagenName: imagePayload.name,
+                    captchaToken: captchaToken,
+                    captchaAnswer: document.getElementById('captchaAnswer').value.trim(),
+                    honeypot: document.getElementById('website_url').value
                 };
 
                 google.script.run
@@ -1208,11 +1202,14 @@
                             form.reset();
                             setDefaultDateRange();
                             clearImageSelection();
-                            generateCaptcha();
+                            requestNewCaptcha();
                         } else {
                             formMessage.textContent = (response && response.message) || 'No se pudo procesar la solicitud.';
                             formMessage.className = 'status-message status-error';
                             formMessage.style.display = 'block';
+                            if (response && response.refreshCaptcha) {
+                                requestNewCaptcha();
+                            }
                         }
                         submitBtn.disabled = false;
                         submitText.textContent = 'Enviar formulario';

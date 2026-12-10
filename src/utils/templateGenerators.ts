@@ -125,9 +125,9 @@ export const WHITE_LABEL_IMPROVEMENTS: AuditFinding[] = [
   {
     id: 'batch-operations',
     file: 'Code.gs',
-    category: 'Aprobaciones, rechazos y limpieza',
-    issue: 'Se abrían hojas repetidamente dentro de bucles y se borraban filas una por una.',
-    resolution: 'Índice en memoria para diplomas existentes, lectura en lote de fondos para rechazos y borrado agrupado con deleteRows() hasta 10x más rápido.',
+    category: 'Aprobaciones, rechazos, limpieza y respaldo',
+    issue: 'Se abrían hojas y carpetas repetidamente en bucles, se escaneaba todo Drive y se pintaban filas una por una en el PDF anual.',
+    resolution: 'Índice en memoria, caché de triggers, searchFiles en Drive, límite de tiempo anti-timeout, batch setBackgrounds() y deleteRows() agrupado.',
     severity: 'optimizacion',
   },
   {
@@ -165,21 +165,7 @@ function escapeSingleQuotedJs(val: string): string {
 
 export function generateWhiteLabelCodeGs(cfg: WhiteLabelConfig): string {
   const s = escapeSingleQuotedJs;
-  return `/**
- * ============================================================================
- * SISTEMA AUTOMATIZADO DE RECEPCIÓN Y EMISIÓN DE DIPLOMAS SSTV (WHITE-LABEL)
- * ============================================================================
- * PASOS PARA EL IMPLEMENTADOR:
- * 1. Rellena los 5 IDs de Google Drive / Sheets / Slides en CONFIG y CLEANUP_CONFIG.
- * 2. Personaliza los textos, colores y correo administrador en BRAND y CONFIG.
- * 3. Ejecuta "initializeDatabaseSheet" si tu Google Sheet está en blanco.
- * 4. Ejecuta "testConfiguration" para validar permisos, IDs y cuota de correo.
- * 5. Ejecuta "setup" una sola vez para activar los disparadores automáticos.
- * 6. Publica como Aplicación Web (Implementar > Nueva implementación).
- */
-
-// 1. CONFIGURACIÓN TÉCNICA DE GOOGLE WORKSPACE (OBLIGATORIO COMPLETAR)
-const CONFIG = {
+  return `const CONFIG = {
   templateId: '${s(cfg.templateId)}',
   diplomaFolderId: '${s(cfg.diplomaFolderId)}',
   formFolderId: '${s(cfg.formFolderId)}',
@@ -188,14 +174,12 @@ const CONFIG = {
   adminEmail: '${s(cfg.adminEmail)}',
 };
 
-// 2. CONFIGURACIÓN DE LIMPIEZA AUTOMÁTICA Y RESPALDOS
 const CLEANUP_CONFIG = {
   backupFolderId: '${s(cfg.backupFolderId)}',
   imageRetentionMonths: ${Number(cfg.imageRetentionMonths) || 1},
   dataRetentionYears: ${Number(cfg.dataRetentionYears) || 1},
 };
 
-// 3. IDENTIDAD DE MARCA (SE APLICA AL FORMULARIO WEB Y A TODOS LOS CORREOS)
 const BRAND = {
   diplomaName: '${s(cfg.diplomaName)}',
   clubName: '${s(cfg.clubName)}',
@@ -204,13 +188,9 @@ const BRAND = {
   primaryColor: '${s(cfg.primaryColor)}',
   primaryDarkColor: '${s(cfg.primaryDarkColor)}',
   emailSenderName: '${s(cfg.emailSenderName)}',
-  // Opcional: déjalo vacío ('') para enviar desde la cuenta principal de Google.
-  // Solo complétalo si tienes un alias verificado en "Enviar correo como" en Gmail.
   senderAliasEmail: '${s(cfg.senderAliasEmail)}',
-  // Opcionales: URLs públicas (HTTPS) de ícono y logo para los correos. Si se dejan vacíos, no se muestran.
   headerIconUrl: '${s(cfg.headerIconUrl)}',
   footerLogoUrl: '${s(cfg.footerLogoUrl)}',
-  // Opciones del formulario HTML
   showSstvGuide: ${Boolean(cfg.showSstvGuide)},
   enableAutoTranslate: ${Boolean(cfg.enableAutoTranslate)},
   exampleName: '${s(cfg.exampleName)}',
@@ -224,21 +204,38 @@ function safeJsonForHtmlScript(obj) {
   return JSON.stringify(obj).replace(/</g, '\\\\u003c');
 }
 
-/**
- * Lee estado (B1) y eventos (D1+) en UNA sola lectura de hoja para respuesta instantánea.
- */
+function createFormChallenge() {
+  const num1 = Math.floor(Math.random() * 9) + 1;
+  const num2 = Math.floor(Math.random() * 9) + 1;
+  const operator = Math.random() > 0.5 ? '+' : '*';
+  const question = operator === '+' ? (num1 + ' + ' + num2) : (num1 + ' × ' + num2);
+  const answer = operator === '+' ? (num1 + num2) : (num1 * num2);
+  const token = Utilities.getUuid();
+
+  CacheService.getScriptCache().put(
+    'ch_' + token,
+    JSON.stringify({ answer: answer, issuedAt: Date.now() }),
+    7200
+  );
+
+  return { token: token, question: question };
+}
+
+function refreshFormChallenge() {
+  return createFormChallenge();
+}
+
 function getInitialFormState() {
   try {
     const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
     const sheet = ss.getSheets()[0];
-    const lastCol = Math.max(sheet.getLastColumn(), 2);
-    const row1 = sheet.getRange(1, 2, 1, lastCol - 1).getValues()[0]; // B1 hasta última columna
+    const row1 = sheet.getRange('1:1').getValues()[0];
 
-    const isOpen = String(row1[0] || '').trim().toUpperCase() === 'ABIERTO';
+    const isOpen = String(row1[1] || '').trim().toUpperCase() === 'ABIERTO';
     const events = [];
 
-    if (isOpen && row1.length > 2) {
-      for (let i = 2; i < row1.length; i++) {
+    if (isOpen && row1.length > 3) {
+      for (let i = 3; i < row1.length; i++) {
         const val = row1[i];
         if (val !== null && val !== undefined && String(val).trim() !== '') {
           events.push(String(val).trim().toUpperCase());
@@ -246,17 +243,17 @@ function getInitialFormState() {
       }
     }
 
-    return { isOpen: isOpen, events: events };
+    return {
+      isOpen: isOpen,
+      events: events,
+      challenge: isOpen ? createFormChallenge() : null
+    };
   } catch (error) {
     console.error('Error en getInitialFormState:', error);
-    return { isOpen: false, events: [] };
+    return { isOpen: false, events: [], challenge: null };
   }
 }
 
-/**
- * Punto de entrada Web App: inyecta BRAND y estado inicial directamente en el HTML
- * para evitar demoras adicionales al cargar y permite embeber en iframe (/exec).
- */
 function doGet() {
   const template = HtmlService.createTemplateFromFile('index');
   template.brandJson = safeJsonForHtmlScript(BRAND);
@@ -270,10 +267,6 @@ function doGet() {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
-/**
- * Prepara automáticamente la estructura exacta del Google Sheet si está en blanco.
- * Es seguro ejecutarlo: nunca borra registros existentes.
- */
 function initializeDatabaseSheet() {
   const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
   const mainSheet = ss.getSheets()[0];
@@ -283,15 +276,15 @@ function initializeDatabaseSheet() {
     mainSheet.getRange('A1:D1').setFontWeight('bold');
   }
 
-  const row2Values = mainSheet.getRange('A2:L2').getValues()[0];
+  const row2Values = mainSheet.getRange('A2:N2').getValues()[0];
   const hasHeaders = row2Values.some(function (cell) { return String(cell || '').trim() !== ''; });
   if (!hasHeaders) {
-    mainSheet.getRange('A2:L2').setValues([[
+    mainSheet.getRange('A2:N2').setValues([[
       'Fecha de envío', 'Evento', 'Nombre', 'Indicativo', 'Correo',
       'Grid', 'País', 'Fecha Recepción', 'Hora UTC', 'Imagen SSTV',
-      'Aprobación', 'Estado / Razón'
+      'Aprobación', 'Estado / Razón', 'Hash Imagen', 'Alertas Antifraude'
     ]]);
-    mainSheet.getRange('A2:L2').setFontWeight('bold').setBackground('#f1f5f9');
+    mainSheet.getRange('A2:N2').setFontWeight('bold').setBackground('#f1f5f9');
     mainSheet.setFrozenRows(2);
   }
 
@@ -313,9 +306,6 @@ function initializeDatabaseSheet() {
   return 'Estructura del Google Sheet verificada e inicializada correctamente.';
 }
 
-/**
- * Función de diagnóstico: comprueba todos los IDs, pestañas, permisos y cuota de Gmail.
- */
 function testConfiguration() {
   const checks = [];
 
@@ -377,7 +367,6 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
-// Mantenidas por compatibilidad directa si alguna integración las invoca por separado
 function getAvailableEvents() {
   return getInitialFormState().events;
 }
@@ -436,26 +425,76 @@ function cleanFormData(formData) {
   return formData;
 }
 
-function checkDuplicateOnSheet(sheet, email, indicativo, evento) {
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 3) return { isDuplicate: false, message: '' };
+const DISPOSABLE_EMAIL_DOMAINS = {
+  '10minutemail.com': true, '10minutemail.net': true, 'guerrillamail.com': true,
+  'guerrillamail.info': true, 'guerrillamail.biz': true, 'guerrillamailblock.com': true,
+  'sharklasers.com': true, 'grr.la': true, 'mailinator.com': true,
+  'yopmail.com': true, 'yopmail.fr': true, 'tempmail.com': true,
+  'temp-mail.org': true, 'temp-mail.io': true, 'throwawaymail.com': true,
+  'trashmail.com': true, 'trash-mail.com': true, 'fakeinbox.com': true,
+  'getnada.com': true, 'dispostable.com': true, 'maildrop.cc': true,
+  'mohmal.com': true, 'mintemail.com': true, 'emailondeck.com': true,
+  'burnermail.io': true, 'mailnesia.com': true, 'byom.de': true,
+  'mailtemp.info': true, 'tempail.com': true, 'crazymailing.com': true
+};
 
-  // Lee únicamente columnas B, C, D, E (4 columnas) para máxima velocidad
-  const data = sheet.getRange(3, 2, lastRow - 2, 4).getValues();
+function normalizeEmailForDuplicate(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  const atIdx = clean.indexOf('@');
+  if (atIdx === -1) return clean;
+  let local = clean.slice(0, atIdx);
+  let domain = clean.slice(atIdx + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  const plusIdx = local.indexOf('+');
+  if (plusIdx !== -1) local = local.slice(0, plusIdx);
+  if (domain === 'gmail.com') local = local.replace(/\\./g, '');
+  return local + '@' + domain;
+}
+
+function isDisposableEmailDomain(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  const atIdx = clean.indexOf('@');
+  if (atIdx === -1) return false;
+  const domain = clean.slice(atIdx + 1);
+  return Boolean(DISPOSABLE_EMAIL_DOMAINS[domain]);
+}
+
+function normalizePersonName(name) {
+  return String(name || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/\\s+/g, ' ');
+}
+
+function computeBytesSha256(bytes) {
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
+  let hex = '';
+  for (let i = 0; i < digest.length; i++) {
+    const byteHex = (digest[i] & 0xff).toString(16);
+    hex += byteHex.length === 1 ? '0' + byteHex : byteHex;
+  }
+  return hex;
+}
+
+function checkDuplicateInRows(rows, startIndex, email, indicativo, evento) {
+  if (!rows || rows.length <= startIndex) return { isDuplicate: false, message: '' };
+
   const indicativoUpper = indicativo.toUpperCase().trim();
   const eventoUpper = evento.toUpperCase().trim();
-  const emailLower = email.toLowerCase().trim();
+  const emailNorm = normalizeEmailForDuplicate(email);
   const isSWL = indicativoUpper === 'SWL';
 
-  for (let i = 0; i < data.length; i++) {
-    const row = data[i];
+  for (let i = startIndex; i < rows.length; i++) {
+    const row = rows[i];
     const rowEvent = String(row[0] || '').toUpperCase().trim();
     if (!rowEvent || rowEvent !== eventoUpper) continue;
 
     const rowCall = String(row[2] || '').toUpperCase().trim();
-    const rowEmail = String(row[3] || '').toLowerCase().trim();
+    const rowEmailNorm = normalizeEmailForDuplicate(row[3]);
 
-    if (rowEmail === emailLower) {
+    if (rowEmailNorm === emailNorm) {
       return { isDuplicate: true, message: 'Usted ya está registrado en este evento.' };
     }
     if (!isSWL && rowCall === indicativoUpper) {
@@ -463,6 +502,75 @@ function checkDuplicateOnSheet(sheet, email, indicativo, evento) {
     }
   }
   return { isDuplicate: false, message: '' };
+}
+
+function inspectSubmissionFraudChecks(rows, startIndex, params) {
+  const alerts = [];
+  if (!rows || rows.length <= startIndex) {
+    return { isDuplicate: false, message: '', alerts: alerts };
+  }
+
+  const indicativoUpper = params.indicativo.toUpperCase().trim();
+  const eventoUpper = params.evento.toUpperCase().trim();
+  const emailNorm = normalizeEmailForDuplicate(params.email);
+  const nameNorm = normalizePersonName(params.nombre);
+  const gridUpper = params.grid.toUpperCase().trim();
+  const isSWL = indicativoUpper === 'SWL';
+
+  for (let i = startIndex; i < rows.length; i++) {
+    const row = rows[i];
+    const rowHash = row.length > 11 ? String(row[11] || '').trim().toLowerCase() : '';
+    if (params.imageHash && rowHash && rowHash === params.imageHash) {
+      return {
+        isDuplicate: true,
+        message: 'Esta imagen SSTV ya fue enviada anteriormente en otro registro.',
+        alerts: alerts
+      };
+    }
+
+    const rowEvent = String(row[0] || '').toUpperCase().trim();
+    if (!rowEvent || rowEvent !== eventoUpper) continue;
+
+    const rowNameNorm = normalizePersonName(row[1]);
+    const rowCall = String(row[2] || '').toUpperCase().trim();
+    const rowEmailNorm = normalizeEmailForDuplicate(row[3]);
+
+    if (rowEmailNorm === emailNorm) {
+      return { isDuplicate: true, message: 'Usted ya está registrado en este evento.', alerts: alerts };
+    }
+    if (!isSWL && rowCall === indicativoUpper) {
+      return { isDuplicate: true, message: 'Usted ya está registrado en este evento.', alerts: alerts };
+    }
+    if (isSWL && rowCall === 'SWL' && nameNorm && gridUpper && rowNameNorm === nameNorm && String(row[4] || '').toUpperCase().trim() === gridUpper) {
+      return {
+        isDuplicate: true,
+        message: 'Ya existe un registro SWL con el mismo nombre y Grid Locator en este evento.',
+        alerts: alerts
+      };
+    }
+
+    const rowGrid = String(row[4] || '').toUpperCase().trim();
+    const rowDateStr = row[6] instanceof Date
+      ? Utilities.formatDate(row[6], params.tz, 'dd/MM/yyyy')
+      : String(row[6] || '').trim();
+    const rowUtc = String(row[7] || '').trim().toUpperCase();
+
+    if (gridUpper && params.fechaRxStr && params.horaUtcStr && rowGrid === gridUpper && rowDateStr === params.fechaRxStr && rowUtc === params.horaUtcStr) {
+      alerts.push('Mismo Grid (' + gridUpper + '), fecha y hora UTC que fila ' + (i + 1));
+    }
+    if (nameNorm && rowNameNorm === nameNorm) {
+      alerts.push('Nombre idéntico en este evento (fila ' + (i + 1) + ')');
+    }
+  }
+
+  return { isDuplicate: false, message: '', alerts: alerts };
+}
+
+function checkDuplicateOnSheet(sheet, email, indicativo, evento) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 3) return { isDuplicate: false, message: '' };
+  const data = sheet.getRange(3, 2, lastRow - 2, 4).getValues();
+  return checkDuplicateInRows(data, 0, email, indicativo, evento);
 }
 
 function checkDuplicate(email, indicativo, evento) {
@@ -475,19 +583,47 @@ function checkDuplicate(email, indicativo, evento) {
   }
 }
 
-/**
- * Procesa el envío en una sola petición protegida contra duplicados concurrentes.
- */
 function processForm(formData) {
-  const lock = LockService.getScriptLock();
+  let lock = null;
   try {
-    lock.waitLock(20000);
+    if (!formData || typeof formData !== 'object') {
+      return { success: false, message: 'Solicitud inválida.' };
+    }
 
-    const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
-    const registroSheet = ss.getSheets()[0];
-    const statusCell = String(registroSheet.getRange(1, 2).getValue() || '').trim().toUpperCase();
-    if (statusCell !== 'ABIERTO') {
-      return { success: false, message: 'El formulario ya no acepta más respuestas.' };
+    if (formData.honeypot && String(formData.honeypot).trim() !== '') {
+      return { success: false, message: 'Envío rechazado por verificación de seguridad.' };
+    }
+
+    const captchaToken = String(formData.captchaToken || '').trim();
+    const captchaAnswerRaw = String(formData.captchaAnswer || '').trim();
+    if (!captchaToken || !/^\\d+$/.test(captchaAnswerRaw)) {
+      return { success: false, refreshCaptcha: true, message: 'Por favor resuelva el CAPTCHA antes de enviar.' };
+    }
+
+    const challengeCache = CacheService.getScriptCache();
+    const challengeKey = 'ch_' + captchaToken;
+    const challengeRaw = challengeCache.get(challengeKey);
+    if (!challengeRaw) {
+      return { success: false, refreshCaptcha: true, message: 'La verificación CAPTCHA expiró. Intente nuevamente.' };
+    }
+
+    let challengeData = null;
+    try {
+      challengeData = JSON.parse(challengeRaw);
+    } catch (e) {}
+
+    if (!challengeData || typeof challengeData.answer !== 'number') {
+      challengeCache.remove(challengeKey);
+      return { success: false, refreshCaptcha: true, message: 'Verificación CAPTCHA inválida. Intente nuevamente.' };
+    }
+
+    if (Date.now() - (challengeData.issuedAt || 0) < 3000) {
+      return { success: false, message: 'Por favor complete el formulario manualmente antes de enviarlo.' };
+    }
+
+    if (Number(captchaAnswerRaw) !== challengeData.answer) {
+      challengeCache.remove(challengeKey);
+      return { success: false, refreshCaptcha: true, message: 'Respuesta de CAPTCHA incorrecta. Se generó una nueva verificación.' };
     }
 
     formData = cleanFormData(formData);
@@ -498,6 +634,10 @@ function processForm(formData) {
       if (!formData[field]) {
         throw new Error('Falta el campo requerido: ' + field);
       }
+    }
+
+    if (isDisposableEmailDomain(formData.email)) {
+      throw new Error('No se permiten correos temporales o desechables. Use su correo electrónico habitual.');
     }
 
     if (!formData.imagen || formData.imagen === 'null') {
@@ -540,10 +680,40 @@ function processForm(formData) {
       throw new Error('Fecha de recepción no válida.');
     }
 
-    // Verifica duplicados ANTES de subir la imagen a Google Drive
-    const duplicateCheck = checkDuplicateOnSheet(registroSheet, formData.email, formData.indicativo, formData.evento);
-    if (duplicateCheck.isDuplicate) {
-      return { success: false, message: duplicateCheck.message };
+    const decodedBytes = Utilities.base64Decode(base64Data);
+    const imageHash = computeBytesSha256(decodedBytes);
+    const tz = Session.getScriptTimeZone();
+    const fechaRxStr = Utilities.formatDate(fechaRecepcion, tz, 'dd/MM/yyyy');
+    const horaUtcStr = formatUTCTime(formData.hora).toUpperCase();
+
+    lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+
+    const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
+    const registroSheet = ss.getSheets()[0];
+    const lastRow = registroSheet.getLastRow();
+    const maxCols = registroSheet.getMaxColumns();
+    const readWidth = Math.min(Math.max(maxCols - 1, 4), 12);
+    const sheetValues = lastRow >= 1 ? registroSheet.getRange(1, 2, lastRow, readWidth).getValues() : [['']];
+
+    const statusCell = String(sheetValues[0][0] || '').trim().toUpperCase();
+    if (statusCell !== 'ABIERTO') {
+      return { success: false, message: 'El formulario ya no acepta más respuestas.' };
+    }
+
+    const fraudCheck = inspectSubmissionFraudChecks(sheetValues, 2, {
+      email: formData.email,
+      indicativo: formData.indicativo,
+      evento: formData.evento,
+      nombre: formData.nombre,
+      grid: formData.grid,
+      fechaRxStr: fechaRxStr,
+      horaUtcStr: horaUtcStr,
+      imageHash: imageHash,
+      tz: tz
+    });
+    if (fraudCheck.isDuplicate) {
+      return { success: false, message: fraudCheck.message };
     }
 
     const extensionMap = {
@@ -556,39 +726,49 @@ function processForm(formData) {
     };
     const ext = extensionMap[formData.imagenType] || 'jpg';
 
-    const imageBlob = Utilities.newBlob(
-      Utilities.base64Decode(base64Data),
-      formData.imagenType || 'image/jpeg',
-      formData.imagenName || ('sstv.' + ext)
-    );
-
-    const tz = Session.getScriptTimeZone();
     const now = new Date();
     const formattedDate = Utilities.formatDate(now, tz, 'dd.MM.yyyy');
     const cleanEventName = formData.evento.replace(/\\s+/g, ' ').replace(/[^\\w\\s\\-().]/g, '');
     const imageName = formattedDate + ' - ' + cleanEventName + ' - ' + formData.indicativo + ' - ' + formData.grid + '.' + ext;
 
+    const imageBlob = Utilities.newBlob(
+      decodedBytes,
+      formData.imagenType || 'image/jpeg',
+      imageName
+    );
+
     let imageUrl = DriveApp.getFolderById(CONFIG.formFolderId)
       .createFile(imageBlob)
-      .setName(imageName)
       .getUrl();
     imageUrl = imageUrl.replace(/(\\/file\\/d\\/[a-zA-Z0-9-_]+)(\\/[a-z]+)?(\\?.*)?$/, '$1/view');
 
+    const alertsText = fraudCheck.alerts.length > 0 ? fraudCheck.alerts.join(' | ') : '';
+
     registroSheet.appendRow([
-      Utilities.formatDate(now, tz, 'dd/MM/yyyy hh:mm a'), // A
-      formData.evento,                                     // B
-      formData.nombre,                                     // C
-      formData.indicativo,                                 // D
-      formData.email,                                      // E
-      formData.grid,                                       // F
-      formData.pais,                                       // G
-      Utilities.formatDate(fechaRecepcion, tz, 'dd/MM/yyyy'), // H
-      formatUTCTime(formData.hora),                        // I
-      imageUrl,                                            // J
-      '',                                                  // K (OK / NO)
-      ''                                                   // L (Estado / Razón)
+      Utilities.formatDate(now, tz, 'dd/MM/yyyy hh:mm a'),
+      formData.evento,
+      formData.nombre,
+      formData.indicativo,
+      formData.email,
+      formData.grid,
+      formData.pais,
+      fechaRxStr,
+      formatUTCTime(formData.hora),
+      imageUrl,
+      '',
+      '',
+      imageHash,
+      alertsText
     ]);
 
+    if (alertsText) {
+      const appendedRow = registroSheet.getLastRow();
+      registroSheet.getRange(appendedRow, 11)
+        .setBackground('#fff8e1')
+        .setNote('ALERTA ANTIFRAUDE:\\n' + fraudCheck.alerts.join('\\n'));
+    }
+
+    challengeCache.remove(challengeKey);
     ensureApprovalCheckTrigger();
 
     return {
@@ -599,15 +779,22 @@ function processForm(formData) {
     console.error('Error en processForm:', error);
     return { success: false, message: error.message || 'Error al procesar el formulario' };
   } finally {
-    try { lock.releaseLock(); } catch (e) {}
+    if (lock) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
   }
 }
 
 function ensureApprovalCheckTrigger() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('approvalTriggerOk') === '1') return;
+
   const exists = ScriptApp.getProjectTriggers()
     .some(function (t) { return t.getHandlerFunction() === 'checkPendingApprovals'; });
   if (!exists) {
     setupApprovalCheckTrigger();
+  } else {
+    cache.put('approvalTriggerOk', '1', 21600);
   }
 }
 
@@ -620,6 +807,8 @@ function setupApprovalCheckTrigger() {
     .timeBased()
     .everyMinutes(10)
     .create();
+
+  CacheService.getScriptCache().put('approvalTriggerOk', '1', 21600);
 }
 
 function buildIssuedDiplomaKeysSet(diplomaSheet) {
@@ -628,7 +817,7 @@ function buildIssuedDiplomaKeysSet(diplomaSheet) {
   const lastRow = diplomaSheet.getLastRow();
   if (lastRow < 2) return set;
 
-  const data = diplomaSheet.getRange(2, 2, lastRow - 1, 3).getValues(); // B: Evento, C: Nombre, D: Indicativo
+  const data = diplomaSheet.getRange(2, 2, lastRow - 1, 3).getValues();
   for (let i = 0; i < data.length; i++) {
     const ev = String(data[i][0] || '').trim().toUpperCase();
     const nm = String(data[i][1] || '').trim().toUpperCase();
@@ -641,6 +830,10 @@ function buildIssuedDiplomaKeysSet(diplomaSheet) {
 }
 
 function checkPendingApprovals() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  const startedAt = Date.now();
   try {
     const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
     const registroSheet = ss.getSheets()[0];
@@ -649,12 +842,19 @@ function checkPendingApprovals() {
 
     const data = registroSheet.getRange(3, 1, lastRow - 2, 12).getValues();
     const diplomaSheet = ss.getSheetByName(CONFIG.diplomaSheetName);
+    if (!diplomaSheet) {
+      throw new Error('No se encontró la hoja "' + CONFIG.diplomaSheetName + '".');
+    }
+
     const issuedKeys = buildIssuedDiplomaKeysSet(diplomaSheet);
+    let batchContext = null;
 
     for (let i = 0; i < data.length; i++) {
+      if (Date.now() - startedAt > 260000) break;
+
       const row = data[i];
-      const approvalStatus = String(row[10] || '').trim().toUpperCase(); // K
-      const currentStatus = String(row[11] || '').trim();                 // L
+      const approvalStatus = String(row[10] || '').trim().toUpperCase();
+      const currentStatus = String(row[11] || '').trim();
 
       if (approvalStatus === 'OK' && !currentStatus) {
         const evento = String(row[1] || '').trim().toUpperCase();
@@ -668,7 +868,19 @@ function checkPendingApprovals() {
           continue;
         }
 
-        const result = generateDiplomaForRow(sheetRowNumber, ss, row);
+        if (!batchContext) {
+          if (MailApp.getRemainingDailyQuota() <= 1) break;
+          batchContext = {
+            skipLock: true,
+            diplomaSheet: diplomaSheet,
+            templateFile: DriveApp.getFileById(CONFIG.templateId),
+            diplomaFolder: DriveApp.getFolderById(CONFIG.diplomaFolderId),
+            scriptProps: PropertiesService.getScriptProperties(),
+            tz: Session.getScriptTimeZone()
+          };
+        }
+
+        const result = generateDiplomaForRow(sheetRowNumber, ss, row, batchContext);
         if (result.success) {
           issuedKeys[key] = true;
           registroSheet.getRange(sheetRowNumber, 12).setValue('Generado y enviado');
@@ -682,15 +894,18 @@ function checkPendingApprovals() {
       subject: 'Error en verificación de aprobaciones - ' + BRAND.diplomaName,
       body: 'Error al verificar aprobaciones:\\n\\n' + error.message + '\\n\\n' + error.stack
     });
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
-function generateDiplomaForRow(rowNumber, existingSS, preloadedRow) {
+function generateDiplomaForRow(rowNumber, existingSS, preloadedRow, batchContext) {
   let tempFile = null;
-  const lock = LockService.getScriptLock();
+  const useOwnLock = !(batchContext && batchContext.skipLock);
+  const lock = useOwnLock ? LockService.getScriptLock() : null;
 
   try {
-    lock.waitLock(30000);
+    if (lock) lock.waitLock(30000);
 
     const ss = existingSS || SpreadsheetApp.openById(CONFIG.registroSheetId);
     const registroSheet = ss.getSheets()[0];
@@ -710,15 +925,16 @@ function generateDiplomaForRow(rowNumber, existingSS, preloadedRow) {
     }
 
     const fechaActual = new Date();
-    const tz = Session.getScriptTimeZone();
+    const tz = (batchContext && batchContext.tz) || Session.getScriptTimeZone();
     const fechaFormateada = Utilities.formatDate(fechaActual, tz, 'dd/MM/yyyy');
 
-    const scriptProps = PropertiesService.getScriptProperties();
+    const scriptProps = (batchContext && batchContext.scriptProps) || PropertiesService.getScriptProperties();
     const consecutiveNum = parseInt(scriptProps.getProperty('consecutiveNum'), 10) || 1;
     const diplomaNum = fechaActual.getFullYear() + '-' + consecutiveNum.toString().padStart(3, '0');
 
+    const templateFile = (batchContext && batchContext.templateFile) || DriveApp.getFileById(CONFIG.templateId);
     const tempFileName = 'Temp_Diploma_' + indicativo + '_' + fechaActual.getTime();
-    tempFile = DriveApp.getFileById(CONFIG.templateId).makeCopy(tempFileName);
+    tempFile = templateFile.makeCopy(tempFileName);
     const presentation = SlidesApp.openById(tempFile.getId());
 
     const replacements = {
@@ -730,7 +946,6 @@ function generateDiplomaForRow(rowNumber, existingSS, preloadedRow) {
       '{{FECHA}}': fechaFormateada
     };
 
-    // replaceAllText cubre cuadros de texto, formas, tablas y elementos agrupados
     presentation.getSlides().forEach(function (slide) {
       Object.keys(replacements).forEach(function (marker) {
         slide.replaceAllText(marker, replacements[marker]);
@@ -741,10 +956,11 @@ function generateDiplomaForRow(rowNumber, existingSS, preloadedRow) {
 
     const pdfFileName = 'Diploma Nº' + diplomaNum + '.pdf';
     const pdfBlob = tempFile.getAs('application/pdf').setName(pdfFileName);
-    const pdfFile = DriveApp.getFolderById(CONFIG.diplomaFolderId).createFile(pdfBlob);
+    const diplomaFolder = (batchContext && batchContext.diplomaFolder) || DriveApp.getFolderById(CONFIG.diplomaFolderId);
+    const pdfFile = diplomaFolder.createFile(pdfBlob);
     const pdfUrl = pdfFile.getUrl().replace(/(\\/file\\/d\\/[a-zA-Z0-9-_]+)(\\/[a-z]+)?(\\?.*)?$/, '$1/view');
 
-    const diplomaSheet = ss.getSheetByName(CONFIG.diplomaSheetName);
+    const diplomaSheet = (batchContext && batchContext.diplomaSheet) || ss.getSheetByName(CONFIG.diplomaSheetName);
     if (!diplomaSheet) {
       throw new Error('No se encontró la hoja "' + CONFIG.diplomaSheetName + '".');
     }
@@ -777,7 +993,9 @@ function generateDiplomaForRow(rowNumber, existingSS, preloadedRow) {
     if (tempFile) {
       try { tempFile.setTrashed(true); } catch (e) {}
     }
-    try { lock.releaseLock(); } catch (e) {}
+    if (lock) {
+      try { lock.releaseLock(); } catch (e) {}
+    }
   }
 }
 
@@ -892,6 +1110,10 @@ function sendEmail(email, nombre, indicativo, evento, diplomaNum, fechaFormatead
 }
 
 function notifyRejectedRegistrations() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  const startedAt = Date.now();
   try {
     const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
     const sheet = ss.getSheets()[0];
@@ -900,20 +1122,21 @@ function notifyRejectedRegistrations() {
 
     const numRows = lastRow - 2;
     const data = sheet.getRange(3, 1, numRows, 12).getValues();
-    // Lectura en lote de los colores de la columna A (1 sola llamada API)
     const backgrounds = sheet.getRange(3, 1, numRows, 1).getBackgrounds();
 
     for (let i = 0; i < data.length; i++) {
+      if (Date.now() - startedAt > 260000) break;
+
       const row = data[i];
-      const aprobacion = String(row[10] || '').trim().toUpperCase(); // K
-      const razon = row[11];                                          // L
-      const email = row[4];                                           // E
+      const aprobacion = String(row[10] || '').trim().toUpperCase();
+      const razon = row[11];
+      const email = row[4];
       const alreadyNotified = String(backgrounds[i][0] || '').toLowerCase() === '#f4cccc';
 
       if (aprobacion === 'NO' && razon && email && !alreadyNotified) {
+        if (MailApp.getRemainingDailyQuota() <= 1) break;
         sendRejectionEmail(email, row[2], row[3], row[1], razon);
         sheet.getRange(i + 3, 1, 1, 12).setBackground('#f4cccc');
-        Utilities.sleep(300);
       }
     }
   } catch (error) {
@@ -923,6 +1146,8 @@ function notifyRejectedRegistrations() {
       subject: 'Error en notificación de rechazos - ' + BRAND.diplomaName,
       body: 'Error al notificar registros rechazados:\\n\\n' + error.message + '\\n\\n' + error.stack
     });
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
@@ -1002,8 +1227,10 @@ function executeMonthlyCleanup() {
   };
 
   try {
+    const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
+
     if (isJanuary) {
-      const backupResult = createAnnualBackup();
+      const backupResult = createAnnualBackup(ss);
       reportData.backupCreated = backupResult.success;
       if (!backupResult.success && backupResult.error) {
         reportData.errors.push('Backup anual: ' + backupResult.error);
@@ -1019,17 +1246,11 @@ function executeMonthlyCleanup() {
     const dataCutoff = new Date();
     dataCutoff.setFullYear(dataCutoff.getFullYear() - CLEANUP_CONFIG.dataRetentionYears);
 
-    reportData.formRowsDeleted = cleanSheetData(CONFIG.registroSheetId, 0, 3, dataCutoff);
+    reportData.formRowsDeleted = cleanSheetDataOnSheet(ss.getSheets()[0], 3, dataCutoff);
 
-    const diplomaSheet = SpreadsheetApp.openById(CONFIG.registroSheetId)
-      .getSheetByName(CONFIG.diplomaSheetName);
+    const diplomaSheet = ss.getSheetByName(CONFIG.diplomaSheetName);
     if (diplomaSheet) {
-      reportData.diplomaRowsDeleted = cleanSheetData(
-        CONFIG.registroSheetId,
-        diplomaSheet.getIndex() - 1,
-        2,
-        dataCutoff
-      );
+      reportData.diplomaRowsDeleted = cleanSheetDataOnSheet(diplomaSheet, 2, dataCutoff);
     }
 
     reportData.diplomaFilesDeleted = cleanOldFilesInFolder(CONFIG.diplomaFolderId, dataCutoff);
@@ -1049,27 +1270,35 @@ function executeMonthlyCleanup() {
 
 function cleanOldFilesInFolder(folderId, cutoffDate) {
   let filesDeleted = 0;
+  const startedAt = Date.now();
   const folder = DriveApp.getFolderById(folderId);
-  const files = folder.getFiles();
+  const isoCutoff = Utilities.formatDate(cutoffDate, 'UTC', "yyyy-MM-dd'T'HH:mm:ss");
 
-  while (files.hasNext()) {
-    const file = files.next();
-    if (file.getDateCreated() < cutoffDate) {
-      file.setTrashed(true);
+  try {
+    const files = folder.searchFiles("createdDate < '" + isoCutoff + "' and trashed = false");
+    while (files.hasNext()) {
+      if (Date.now() - startedAt > 260000) break;
+      files.next().setTrashed(true);
       filesDeleted++;
     }
+    return filesDeleted;
+  } catch (e) {
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      if (Date.now() - startedAt > 260000) break;
+      const file = files.next();
+      if (file.getDateCreated() < cutoffDate) {
+        file.setTrashed(true);
+        filesDeleted++;
+      }
+    }
+    return filesDeleted;
   }
-  return filesDeleted;
 }
 
-/**
- * Elimina filas antiguas agrupando rangos contiguos para ejecutarse hasta 10x más rápido.
- */
-function cleanSheetData(sheetId, sheetIndex, startRow, cutoffDate) {
-  const ss = SpreadsheetApp.openById(sheetId);
-  const sheet = ss.getSheets()[sheetIndex];
+function cleanSheetDataOnSheet(sheet, startRow, cutoffDate) {
+  if (!sheet) return 0;
   const lastRow = sheet.getLastRow();
-
   if (lastRow < startRow) return 0;
 
   const dates = sheet.getRange(startRow, 1, lastRow - startRow + 1, 1).getValues();
@@ -1088,7 +1317,6 @@ function cleanSheetData(sheetId, sheetIndex, startRow, cutoffDate) {
 
   if (rowsToDelete.length === 0) return 0;
 
-  // Agrupa bloques contiguos de abajo hacia arriba para usar deleteRows(inicio, cantidad)
   rowsToDelete.sort(function (a, b) { return b - a; });
   let blockStart = rowsToDelete[0];
   let blockCount = 1;
@@ -1106,6 +1334,12 @@ function cleanSheetData(sheetId, sheetIndex, startRow, cutoffDate) {
   sheet.deleteRows(blockStart, blockCount);
 
   return rowsToDelete.length;
+}
+
+function cleanSheetData(sheetId, sheetIndex, startRow, cutoffDate) {
+  const ss = SpreadsheetApp.openById(sheetId);
+  const sheet = ss.getSheets()[sheetIndex];
+  return cleanSheetDataOnSheet(sheet, startRow, cutoffDate);
 }
 
 function parseSheetDate(dateValue) {
@@ -1140,20 +1374,62 @@ function parseSheetDate(dateValue) {
   return null;
 }
 
-function createAnnualBackup() {
+function formatBackupSheetForPdf(sheet, numRows, numCols) {
+  if (!sheet || numRows < 1 || numCols < 1) return;
+
+  const fullRange = sheet.getRange(1, 1, numRows, numCols);
+  fullRange
+    .setFontFamily('Arial')
+    .setFontSize(9)
+    .setVerticalAlignment('middle');
+
+  const headerRange = sheet.getRange(1, 1, 1, numCols);
+  headerRange
+    .setFontWeight('bold')
+    .setBackground('#1e293b')
+    .setFontColor('#ffffff')
+    .setHorizontalAlignment('center');
+  sheet.setFrozenRows(1);
+
+  if (numRows > 1) {
+    const backgrounds = [];
+    for (let r = 2; r <= numRows; r++) {
+      const bg = r % 2 === 0 ? '#f8fafc' : '#ffffff';
+      const rowBgs = [];
+      for (let c = 0; c < numCols; c++) {
+        rowBgs.push(bg);
+      }
+      backgrounds.push(rowBgs);
+    }
+    sheet.getRange(2, 1, numRows - 1, numCols).setBackgrounds(backgrounds);
+  }
+
+  sheet.autoResizeColumns(1, numCols);
+  for (let c = 1; c <= numCols; c++) {
+    const measured = sheet.getColumnWidth(c);
+    const adjusted = Math.min(Math.max(measured + 18, 65), 360);
+    sheet.setColumnWidth(c, adjusted);
+  }
+
+  fullRange.setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  SpreadsheetApp.flush();
+  sheet.autoResizeRows(1, numRows);
+}
+
+function createAnnualBackup(existingSS) {
   let tempSSId = null;
 
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.registroSheetId);
+    const ss = existingSS || SpreadsheetApp.openById(CONFIG.registroSheetId);
     const backupFolder = DriveApp.getFolderById(CLEANUP_CONFIG.backupFolderId);
     const year = new Date().getFullYear() - 1;
 
     const formSheet = ss.getSheets()[0];
     const formLastRow = formSheet.getLastRow();
     let formData = [];
-    if (formLastRow > 0) {
+    if (formLastRow >= 2) {
       const formCols = Math.min(Math.max(formSheet.getLastColumn(), 12), formSheet.getMaxColumns());
-      const rawForm = formSheet.getRange(1, 1, formLastRow, Math.min(formCols, 12)).getValues();
+      const rawForm = formSheet.getRange(2, 1, formLastRow - 1, Math.min(formCols, 12)).getDisplayValues();
       formData = rawForm.map(function (row) {
         const padded = Array.from({ length: 12 }, function (_, idx) { return row[idx] !== undefined ? row[idx] : ''; });
         return padded.slice(0, 9).concat([padded[10], padded[11]]);
@@ -1163,7 +1439,7 @@ function createAnnualBackup() {
     const diplomaSheet = ss.getSheetByName(CONFIG.diplomaSheetName);
     let diplomaData = [];
     if (diplomaSheet && diplomaSheet.getLastRow() > 0) {
-      diplomaData = diplomaSheet.getRange(1, 1, diplomaSheet.getLastRow(), 7).getValues();
+      diplomaData = diplomaSheet.getRange(1, 1, diplomaSheet.getLastRow(), 7).getDisplayValues();
     }
 
     const tempSS = SpreadsheetApp.create('Backup SSTV ' + year);
@@ -1173,18 +1449,40 @@ function createAnnualBackup() {
     tempFormSheet.setName('Registros');
     if (formData.length > 0 && formData[0].length > 0) {
       tempFormSheet.getRange(1, 1, formData.length, formData[0].length).setValues(formData);
+      formatBackupSheetForPdf(tempFormSheet, formData.length, formData[0].length);
     }
 
     const tempDiplomaSheet = tempSS.insertSheet('Diplomas');
     if (diplomaData.length > 0 && diplomaData[0].length > 0) {
       tempDiplomaSheet.getRange(1, 1, diplomaData.length, diplomaData[0].length).setValues(diplomaData);
+      formatBackupSheetForPdf(tempDiplomaSheet, diplomaData.length, diplomaData[0].length);
     }
 
     SpreadsheetApp.flush();
 
-    const pdfBlob = DriveApp.getFileById(tempSSId)
-      .getAs('application/pdf')
-      .setName('Backup SSTV ' + year + '.pdf');
+    let pdfBlob;
+    try {
+      const exportUrl =
+        'https://docs.google.com/spreadsheets/d/' + tempSSId + '/export' +
+        '?format=pdf&size=A4&portrait=false&fitw=true' +
+        '&top_margin=0.4&bottom_margin=0.4&left_margin=0.35&right_margin=0.35' +
+        '&sheetnames=true&printtitle=true&pagenum=CENTER&gridlines=true&fzr=true';
+      const response = UrlFetchApp.fetch(exportUrl, {
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+        muteHttpExceptions: true
+      });
+      if (response.getResponseCode() === 200) {
+        pdfBlob = response.getBlob().setName('Backup SSTV ' + year + '.pdf');
+      }
+    } catch (exportErr) {
+      console.warn('Exportación horizontal con ajuste falló, usando respaldo estándar:', exportErr);
+    }
+
+    if (!pdfBlob) {
+      pdfBlob = DriveApp.getFileById(tempSSId)
+        .getAs('application/pdf')
+        .setName('Backup SSTV ' + year + '.pdf');
+    }
 
     backupFolder.createFile(pdfBlob);
 
@@ -1481,6 +1779,9 @@ export function generateWhiteLabelIndexHtml(cfg: WhiteLabelConfig): string {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= pageTitle ?></title>
     <meta name="robots" content="noindex, nofollow">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
@@ -1524,6 +1825,7 @@ export function generateWhiteLabelIndexHtml(cfg: WhiteLabelConfig): string {
         }
 
         .form-container {
+            position: relative;
             background: var(--card-bg);
             border-radius: 16px;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
@@ -1544,7 +1846,7 @@ export function generateWhiteLabelIndexHtml(cfg: WhiteLabelConfig): string {
         .header h1 { font-size: 26px; margin-bottom: 8px; font-weight: 700; }
         .header p { opacity: 0.92; font-size: 15px; }
 
-        .form-content { padding: 28px 30px; }
+        .form-content { padding: 28px 30px 44px; }
 
         .instructions {
             background-color: rgba(26, 115, 232, 0.05);
@@ -1764,51 +2066,37 @@ export function generateWhiteLabelIndexHtml(cfg: WhiteLabelConfig): string {
         .captcha-status { margin-top: 6px; font-size: 13.5px; display: none; }
         .captcha-success { color: var(--success); }
         .captcha-error { color: var(--error); }
+        .hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
 
         .translate-container { margin-top: 20px; text-align: center; }
         .gtranslate_wrapper { display: inline-block; }
 
-        .about-footer {
-            margin-top: 22px;
-            padding-top: 14px;
-            border-top: 1px solid #eef2f6;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            font-size: 12px;
-            color: #64748b;
-            text-align: center;
-        }
-
-        .cl8rav-red { color: #ef4444; font-weight: 700; }
-        .cl8rav-blue { color: #3b82f6; font-weight: 700; }
-        .cl8rav-white { color: #ffffff; font-weight: 700; }
-
-        .github-repo-btn {
+        .github-corner-btn {
+            position: absolute;
+            bottom: 12px;
+            right: 12px;
+            width: 28px;
+            height: 28px;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 5px 12px;
-            border-radius: 6px;
-            border: 1px solid #0d1117;
-            background-color: #0d1117;
-            color: #ffffff;
+            justify-content: center;
+            border-radius: 7px;
+            border: 1px solid #e2e8f0;
+            background-color: #f8fafc;
+            color: #475569;
             text-decoration: none;
-            font-size: 12px;
-            font-weight: 500;
-            letter-spacing: 0.01em;
-            transition: background-color 0.2s, border-color 0.2s, transform 0.15s;
+            opacity: 0.72;
+            transition: opacity 0.2s, background-color 0.2s, border-color 0.2s, color 0.2s;
         }
 
-        .github-repo-btn:hover {
-            background-color: #1e293b;
-            border-color: #1e293b;
-            transform: translateY(-1px);
+        .github-corner-btn:hover {
+            opacity: 1;
+            background-color: #0d1117;
+            border-color: #0d1117;
+            color: #ffffff;
         }
 
-        .closed-container { text-align: center; padding: 40px 24px; }
+        .closed-container { text-align: center; padding: 40px 24px 48px; }
         .closed-icon { font-size: 56px; color: #EA4335; margin-bottom: 18px; }
         .closed-title { font-size: 26px; color: var(--primary); margin-bottom: 12px; }
         .closed-message { font-size: 16px; color: #5f6368; margin-bottom: 20px; line-height: 1.6; }
@@ -1961,6 +2249,11 @@ ${FULL_COUNTRY_OPTIONS}
                     <div id="imageError" class="error-message">Por favor suba una imagen SSTV válida (menor a 1MB).</div>
                 </div>
 
+                <div class="hp-field" aria-hidden="true">
+                    <label for="website_url">Sitio web</label>
+                    <input type="text" id="website_url" name="website_url" tabindex="-1" autocomplete="off">
+                </div>
+
                 <div class="captcha-container">
                     <div class="captcha-question" id="captchaQuestion">
                         <i class="fas fa-shield-alt"></i>
@@ -1986,16 +2279,12 @@ ${FULL_COUNTRY_OPTIONS}
                 </div>
             </form>
 
-            <div class="about-footer">
-                <span>Sistema de código abierto creado por</span>
-                <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-repo-btn js-github-repo-link" aria-label="Repositorio en GitHub de CL8RAV">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-                    </svg>
-                    <span><span class="cl8rav-red">CL</span><span class="cl8rav-blue">8</span><span class="cl8rav-white">RAV</span></span>
-                </a>
-            </div>
         </div>
+        <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-corner-btn js-github-repo-link" aria-label="GitHub" title="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+        </a>
     </div>
 
     <div id="closedContainer" class="form-container" style="display: none;">
@@ -2009,16 +2298,12 @@ ${FULL_COUNTRY_OPTIONS}
             <div class="translate-container">
                 <div class="gtranslate_wrapper"></div>
             </div>
-            <div class="about-footer">
-                <span>Sistema de código abierto creado por</span>
-                <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-repo-btn js-github-repo-link" aria-label="Repositorio en GitHub de CL8RAV">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-                    </svg>
-                    <span><span class="cl8rav-red">CL</span><span class="cl8rav-blue">8</span><span class="cl8rav-white">RAV</span></span>
-                </a>
-            </div>
         </div>
+        <a href="https://github.com/iamravite/diploma-sstv" target="_blank" rel="noopener noreferrer" class="github-corner-btn js-github-repo-link" aria-label="GitHub" title="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+        </a>
     </div>
 
     <div class="modal" id="confirmationModal">
@@ -2175,13 +2460,17 @@ ${FULL_COUNTRY_OPTIONS}
                 });
 
                 document.getElementById('formContainer').style.display = 'block';
+                if (state.challenge) {
+                    applyCaptchaChallenge(state.challenge);
+                } else {
+                    requestNewCaptcha();
+                }
                 setupRealTimeValidation();
             } else {
                 document.getElementById('closedContainer').style.display = 'block';
             }
         }
 
-        // Carga instantánea desde el estado inyectado por doGet() (0ms de espera RPC adicional)
         if (window.APP_INITIAL_STATE && typeof window.APP_INITIAL_STATE.isOpen === 'boolean') {
             renderInitialState(window.APP_INITIAL_STATE);
         } else {
@@ -2296,7 +2585,7 @@ ${FULL_COUNTRY_OPTIONS}
                             canvas.height = img.height;
                             canvas.getContext('2d').drawImage(img, 0, 0);
                             const webpDataUrl = canvas.toDataURL('image/webp', 0.85);
-                            if (webpDataUrl.startsWith('data:image/webp')) {
+                            if (webpDataUrl.startsWith('data:image/webp') && webpDataUrl.length < originalDataUrl.length) {
                                 const baseName = file.name.replace(/\\.[^.]+$/, '');
                                 return resolve({ dataUrl: webpDataUrl, type: 'image/webp', name: baseName + '.webp' });
                             }
@@ -2309,43 +2598,44 @@ ${FULL_COUNTRY_OPTIONS}
             });
         }
 
-        let captchaSolution;
-        function generateCaptcha() {
-            const num1 = Math.floor(Math.random() * 5) + 1;
-            const num2 = Math.floor(Math.random() * 5) + 1;
-            const operator = Math.random() > 0.5 ? '+' : '*';
-            const question = operator === '+' ? (num1 + ' + ' + num2) : (num1 + ' × ' + num2);
-            captchaSolution = operator === '+' ? num1 + num2 : num1 * num2;
-            document.getElementById('captchaText').textContent = '¿Cuánto es ' + question + '?';
+        let captchaToken = '';
+        function applyCaptchaChallenge(challenge) {
+            if (!challenge || !challenge.token || !challenge.question) return;
+            captchaToken = challenge.token;
+            document.getElementById('captchaText').textContent = '¿Cuánto es ' + challenge.question + '?';
             document.getElementById('captchaAnswer').value = '';
             document.getElementById('captchaStatus').style.display = 'none';
+        }
+
+        function requestNewCaptcha() {
+            const btn = document.getElementById('refreshCaptcha');
+            if (btn) btn.disabled = true;
+            google.script.run
+                .withSuccessHandler(function(challenge) {
+                    applyCaptchaChallenge(challenge);
+                    if (btn) btn.disabled = false;
+                })
+                .withFailureHandler(function() {
+                    if (btn) btn.disabled = false;
+                })
+                .refreshFormChallenge();
         }
 
         const refreshBtn = document.getElementById('refreshCaptcha');
         refreshBtn.addEventListener('click', function(e) {
             if (e.cancelable) e.preventDefault();
-            generateCaptcha();
+            requestNewCaptcha();
         });
         refreshBtn.addEventListener('touchend', function(e) {
             if (e.cancelable) e.preventDefault();
-            generateCaptcha();
+            requestNewCaptcha();
             if (document.activeElement) document.activeElement.blur();
         });
 
         document.getElementById('captchaAnswer').addEventListener('input', function() {
             this.value = this.value.replace(/[^0-9]/g, '');
-            const status = document.getElementById('captchaStatus');
-            if (!this.value) { status.style.display = 'none'; return; }
-            if (Number(this.value) === captchaSolution) {
-                status.textContent = '¡Correcto!';
-                status.className = 'captcha-status captcha-success';
-            } else {
-                status.textContent = 'Respuesta incorrecta';
-                status.className = 'captcha-status captcha-error';
-            }
-            status.style.display = 'block';
+            document.getElementById('captchaStatus').style.display = 'none';
         });
-        generateCaptcha();
 
         function setupRealTimeValidation() {
             document.getElementById('email').addEventListener('input', validateEmail);
@@ -2443,9 +2733,9 @@ ${FULL_COUNTRY_OPTIONS}
             if (!validateImage()) ok = false;
 
             const rawCaptcha = document.getElementById('captchaAnswer').value.trim();
-            if (!/^\\d+$/.test(rawCaptcha) || Number(rawCaptcha) !== captchaSolution) {
+            if (!/^\\d+$/.test(rawCaptcha) || !captchaToken) {
                 const status = document.getElementById('captchaStatus');
-                status.textContent = 'Por favor resuelva correctamente el CAPTCHA.';
+                status.textContent = 'Por favor ingrese el resultado numérico del CAPTCHA.';
                 status.className = 'captcha-status captcha-error';
                 status.style.display = 'block';
                 ok = false;
@@ -2453,7 +2743,6 @@ ${FULL_COUNTRY_OPTIONS}
             return ok;
         }
 
-        // Envío optimizado en UNA sola llamada RPC (duplicados + subida + registro)
         document.getElementById('sstvForm').addEventListener('submit', async function(e) {
             e.preventDefault();
             if (!validateForm()) return;
@@ -2480,7 +2769,10 @@ ${FULL_COUNTRY_OPTIONS}
                     hora: form.hora.value.trim(),
                     imagen: imagePayload.dataUrl,
                     imagenType: imagePayload.type,
-                    imagenName: imagePayload.name
+                    imagenName: imagePayload.name,
+                    captchaToken: captchaToken,
+                    captchaAnswer: document.getElementById('captchaAnswer').value.trim(),
+                    honeypot: document.getElementById('website_url').value
                 };
 
                 google.script.run
@@ -2490,11 +2782,14 @@ ${FULL_COUNTRY_OPTIONS}
                             form.reset();
                             setDefaultDateRange();
                             clearImageSelection();
-                            generateCaptcha();
+                            requestNewCaptcha();
                         } else {
                             formMessage.textContent = (response && response.message) || 'No se pudo procesar la solicitud.';
                             formMessage.className = 'status-message status-error';
                             formMessage.style.display = 'block';
+                            if (response && response.refreshCaptcha) {
+                                requestNewCaptcha();
+                            }
                         }
                         submitBtn.disabled = false;
                         submitText.textContent = 'Enviar formulario';
@@ -2536,12 +2831,7 @@ export function generateIframeSnippet(cfg: WhiteLabelConfig): string {
   const maxW = Number(cfg.iframeMaxWidth) || 760;
   const radius = Number(cfg.iframeBorderRadius) || 12;
 
-  return `<!-- ============================================================
-     CÓDIGO EMBED (IFRAME) PARA WEB EXTERNA - ${cfg.diplomaName}
-     Pega este bloque en cualquier página HTML, WordPress (Bloque HTML),
-     Wix, Blogger, Elementor o Google Sites.
-     ============================================================ -->
-<div class="sstv-embed-wrapper" style="max-width: ${maxW}px; margin: 0 auto; width: 100%; font-family: system-ui, -apple-system, sans-serif;">
+  return `<div class="sstv-embed-wrapper" style="max-width: ${maxW}px; margin: 0 auto; width: 100%; font-family: system-ui, -apple-system, sans-serif;">
   <div style="position: relative; width: 100%; border-radius: ${radius}px; overflow: hidden; border: 1px solid #e2e8f0; background: #ffffff; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);">
     <iframe
       src="${execUrl}"

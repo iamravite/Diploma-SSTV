@@ -436,7 +436,7 @@ export default function App() {
 
                 <div className="pt-1">
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Repositorio GitHub (About código abierto)
+                    URL repositorio GitHub (botón discreto en esquina)
                   </label>
                   <input
                     type="url"
